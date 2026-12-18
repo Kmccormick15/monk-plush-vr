@@ -85,6 +85,10 @@ export interface MonkPlushDebugAPI {
     standingEyeHeight?: number,
     rawHandY?: number
   ) => ReturnType<LocomotionVR['simulateVRStandingPalmReach']>;
+  simulateGorillaArmStroke: () => ReturnType<LocomotionVR['simulateGorillaArmStroke']>;
+  getMusicMode: () => ReturnType<SoundEngine['getMusicMode']>;
+  triggerHubWarpCheckpoint: () => boolean;
+  triggerPlayerRespawn: () => void;
   getGateStates: () => {
     world: ReturnType<WorldBuilder['getGateStates']>;
     combat: ReturnType<EnemyManager['getZoneGateStatus']>;
@@ -152,6 +156,7 @@ export class GameApp {
   private summitAnnounced = false;
   private buddyEnemyHitCooldown = 0;
   private physicalPadCooldown = 0;
+  private adventureInitialized = false;
   private shopOpenOrigin = new THREE.Vector3();
 
   private readonly tmpVec = new THREE.Vector3();
@@ -630,9 +635,14 @@ export class GameApp {
       onOpenShop: () => this.openShopOverlay('shop'),
       onOpenUpgrade: () => this.openShopOverlay('upgrade'),
       onToggleMute: () => this.sound.toggleMute(),
-      onToggleMusic: () => this.sound.toggleMusic()
+      onToggleMusic: () => {
+        const enabled = this.sound.toggleMusic();
+        this.world.setMusicVisualState(enabled);
+        return enabled;
+      }
     });
     this.desktopHud.setMusicState(this.sound.isMusicEnabled());
+    this.world.setMusicVisualState(this.sound.isMusicEnabled());
 
     this.mainMenu = new MainMenu(this.uiRoot, {
       onEnterVR: async (chosenMode) => {
@@ -813,8 +823,13 @@ export class GameApp {
     this.shopUI.close();
     this.desktopHud.clearToasts();
 
+    const prevMode = this.mode;
+    const stayingOnMountain =
+      (prevMode === 'hub' || prevMode === 'adventure') &&
+      (newMode === 'hub' || newMode === 'adventure');
+
     // Cleanly leave previous special modes
-    if (this.mode === 'skywar' && newMode !== 'skywar') {
+    if (prevMode === 'skywar' && newMode !== 'skywar') {
       this.skywar.exitVehicle(this.playerState);
       this.locomotion.setVehicleMode('none');
       this.locomotion.setFovBoost(0);
@@ -822,7 +837,7 @@ export class GameApp {
       this.skywar.unmount(this.scene);
       this.world.setExternalColliders([]);
     }
-    if (this.mode === 'boss' && newMode !== 'boss') {
+    if (prevMode === 'boss' && newMode !== 'boss') {
       this.boss.stopBossFight();
     }
 
@@ -830,7 +845,9 @@ export class GameApp {
     this.portalGraceTimer = 2.5;
     this.weapons.clear();
     this.throwables.clear();
-    this.throwables.clearTntBarrels();
+    if (!stayingOnMountain) {
+      this.throwables.clearTntBarrels();
+    }
     this.playerState.hp = this.playerState.maxHp;
     this.playerState.inPlane = false;
     this.playerState.inTurret = false;
@@ -841,6 +858,7 @@ export class GameApp {
 
     // Mode-specific fog, TNT barrels, & spawns
     if (newMode === 'boss') {
+      this.adventureInitialized = false;
       this.scene.fog = new THREE.FogExp2(0x1f0b3a, 0.0042);
       this.enemies.setMode('boss', this.playerState);
       this.throwables.spawnTntBarrels(this.world.getTntSpawnPoints('boss'));
@@ -857,6 +875,7 @@ export class GameApp {
         3.2
       );
     } else if (newMode === 'skywar') {
+      this.adventureInitialized = false;
       this.scene.fog = new THREE.FogExp2(0x88d4ff, 0.0014);
       this.enemies.setMode('skywar', this.playerState);
       this.skywar.mount(this.scene, this.playerState);
@@ -864,6 +883,7 @@ export class GameApp {
       const sp = this.skywar.getRedSpawnPoint();
       this.locomotion.teleport(sp.position, sp.yaw);
     } else if (newMode === 'zombies') {
+      this.adventureInitialized = false;
       this.scene.fog = new THREE.FogExp2(0x3a2442, 0.003);
       this.enemies.setMode(
         'zombies',
@@ -880,15 +900,18 @@ export class GameApp {
         3.6
       );
     } else {
-      // 'hub' or 'adventure'
+      // 'hub' or 'adventure' — NEVER wipe checkpointLevel or cleared Zone Gates when moving between Hub & Adventure!
       this.scene.fog = new THREE.FogExp2(0x8cd8ff, 0.002);
-      this.enemies.setMode(
-        'adventure',
-        this.playerState,
-        this.world.getZombieSpawnPoints('adventure')
-      );
+      if (!this.adventureInitialized || !stayingOnMountain) {
+        this.enemies.setMode(
+          'adventure',
+          this.playerState,
+          this.world.getZombieSpawnPoints('adventure')
+        );
+        this.throwables.spawnTntBarrels(this.world.getTntSpawnPoints('adventure'));
+        this.adventureInitialized = true;
+      }
       this.syncZoneGates();
-      this.throwables.spawnTntBarrels(this.world.getTntSpawnPoints('adventure'));
       const cp = this.playerState.hardcoreNoCheckpoints
         ? 0
         : this.playerState.checkpointLevel;
@@ -898,9 +921,19 @@ export class GameApp {
           : this.world.getSpawnPoint('hub');
       this.locomotion.teleport(sp.position, sp.yaw);
       if (newMode === 'hub') {
-        this.announce('MOUNTAIN HUB!', 'Pet Scout & Explore!', '#38bdf8', 2.4);
+        this.announce(
+          cp > 0 ? `MOUNTAIN HUB! (CP LV ${cp} SAVED)` : 'MOUNTAIN HUB!',
+          cp > 0 ? 'Use ⚡ WARP TO CP anytime!' : 'Pet Scout & Explore!',
+          '#38bdf8',
+          2.4
+        );
       } else {
-        this.announce('ZONE 1: CLEAR 5 ZOMBIES!', 'Open Gate 1!', '#ffca28', 2.6);
+        this.announce(
+          cp > 0 ? `CHECKPOINT LV ${cp}!` : 'ZONE 1: CLEAR 5 ZOMBIES!',
+          cp > 0 ? 'Keep Climbing!' : 'Open Gate 1!',
+          '#ffca28',
+          2.6
+        );
       }
     }
 
@@ -909,6 +942,33 @@ export class GameApp {
       0
     );
     this.syncWeaponMesh();
+  }
+
+  private warpToCheckpoint(): boolean {
+    if (this.playerState.hardcoreNoCheckpoints || this.playerState.checkpointLevel === 0) {
+      this.sound.playDowngradeWomp();
+      this.announce('NO CHECKPOINT YET!', 'Clear Zone 1 first!', '#ffab40', 2.2);
+      return false;
+    }
+    const cp = this.playerState.checkpointLevel;
+    this.shopUI.close();
+    if (this.mode !== 'hub' && this.mode !== 'adventure') {
+      this.enterMode('adventure');
+      return true;
+    }
+    this.mode = 'adventure';
+    this.portalGraceTimer = 2.5;
+    this.world.setActiveMode('adventure');
+    this.sound.setMusicMode('adventure');
+    this.sound.playPortalHum();
+    this.playerState.hp = this.playerState.maxHp;
+    this.weapons.refillCheckpointAmmo(this.playerState, 40);
+    this.syncZoneGates();
+    const sp = this.world.getSpawnPoint('adventure', cp);
+    this.locomotion.teleport(sp.position, sp.yaw);
+    this.buddy.teleportNear(sp.position, sp.yaw);
+    this.announce(`WARPED TO CP LV ${cp}!`, '+40 AMMO!', '#ffeb3b', 2.4);
+    return true;
   }
 
   private syncZoneGates(): void {
@@ -947,6 +1007,14 @@ export class GameApp {
       case 'shop_btn_heal':
         res = this.buyMedPlush();
         break;
+      case 'hub_btn_music': {
+        const enabled = this.sound.toggleMusic();
+        this.world.setMusicVisualState(enabled);
+        this.desktopHud.setMusicState(enabled);
+        this.sound.playButtonClick();
+        res = { ok: true, message: enabled ? '🎵 MUSIC ON!' : '🔇 MUSIC OFF!' };
+        break;
+      }
       case 'hub_upgrade_station':
       case 'cp_upgrade_lv33':
       case 'cp_upgrade_lv50':
@@ -1105,16 +1173,20 @@ export class GameApp {
         cp > 0
           ? this.world.getSpawnPoint('adventure', cp)
           : this.world.getSpawnPoint('hub');
+      this.mode = cp > 0 ? 'adventure' : 'hub';
+      this.sound.setMusicMode(this.mode);
       this.weapons.refillCheckpointAmmo(this.playerState, 40);
-      this.portalGraceTimer = 2.0;
+      this.portalGraceTimer = 2.5;
       this.locomotion.teleport(sp.position, sp.yaw);
+      this.buddy.teleportNear(sp.position, sp.yaw);
+      this.syncZoneGates();
       this.announce(
-        cp > 0 ? `RESPAWNED AT CHECKPOINT LV ${cp}!` : 'RESPAWNED AT MOUNTAIN HUB!',
+        cp > 0 ? `RESPAWNED AT CP LV ${cp}!` : 'RESPAWNED AT HUB!',
         this.playerState.hardcoreNoCheckpoints
-          ? 'Ruthless Mode: Back to Start! (+40 Shells)'
-          : 'Full HP + 40 Shells — Keep climbing!',
+          ? 'Ruthless Mode! (+40 Ammo)'
+          : 'Full HP + 40 Ammo!',
         '#ffab40',
-        2.8
+        2.6
       );
     }
   }
@@ -1321,6 +1393,10 @@ export class GameApp {
         break;
       }
       case 'loot': {
+        if (target.id === 'hub_btn_music' || target.payload?.musicToggle) {
+          this.handlePhysicalPadAction('hub_btn_music', target.position);
+          return;
+        }
         if (target.payload?.isBuddyPet) {
           this.buddy.petAndHelp(this.playerState, false);
           return;
@@ -1374,6 +1450,10 @@ export class GameApp {
             target.payload?.launchOrigin as THREE.Vector3 | undefined,
             target.payload?.launchVelocity as THREE.Vector3 | undefined
           );
+          return;
+        }
+        if (target.id === 'hub_warp_checkpoint' || target.payload?.warpToCheckpoint) {
+          this.warpToCheckpoint();
           return;
         }
         const targetMode = (target.payload?.targetMode as GameMode) ?? 'hub';
@@ -1673,6 +1753,15 @@ export class GameApp {
         ? null
         : this.findNearestInteractable(playerPos);
 
+    // Seamless Hub <-> Adventure mode & music transition as Nolan bounds out of the Safe Zone!
+    if (this.mode === 'hub' && playerPos.z <= -18.5 && !this.playerState.inSafeZone) {
+      this.mode = 'adventure';
+      this.sound.setMusicMode('adventure');
+    } else if (this.mode === 'adventure' && playerPos.z > -14 && this.playerState.inSafeZone) {
+      this.mode = 'hub';
+      this.sound.setMusicMode('hub');
+    }
+
     // Summit Auto-Unlock Level 100 announcement when climbing past Checkpoint 3 onto the Summit Altar!
     if (
       (this.mode === 'hub' || this.mode === 'adventure') &&
@@ -1734,7 +1823,9 @@ export class GameApp {
           // Skip non-instant generic shop booth hitbox in VR so only the 5 real buttons trigger
           if (item.id === 'hub_shop') continue;
           const slapR =
-            item.payload?.instantBuy || item.payload?.instantUpgrade
+            item.payload?.instantBuy ||
+            item.payload?.instantUpgrade ||
+            item.payload?.musicToggle
               ? Math.max(0.95, item.radius * 0.72)
               : Math.max(1.35, item.radius * 0.55);
           if (
@@ -1916,9 +2007,10 @@ export class GameApp {
       this.openShopOverlay('upgrade');
     } else if (e.code === 'KeyM') {
       const enabled = this.sound.toggleMusic();
+      this.world.setMusicVisualState(enabled);
       this.desktopHud.setMusicState(enabled);
       this.desktopHud.showToast(
-        enabled ? '🎵 ARCADE MUSIC ON' : '🔇 ARCADE MUSIC OFF',
+        enabled ? '🎵 MUSIC ON!' : '🔇 MUSIC OFF!',
         '',
         '#38bdf8',
         1500
@@ -2138,6 +2230,15 @@ export class GameApp {
       },
       simulateVRStandingPalmReach: (standingEyeHeight = 1.35, rawHandY = 0.68) =>
         this.locomotion.simulateVRStandingPalmReach(standingEyeHeight, rawHandY),
+      simulateGorillaArmStroke: () =>
+        this.locomotion.simulateGorillaArmStroke(
+          this.mode === 'skywar'
+            ? this.skywar.getColliders()
+            : this.world.getColliders()
+        ),
+      getMusicMode: () => this.sound.getMusicMode(),
+      triggerHubWarpCheckpoint: () => this.warpToCheckpoint(),
+      triggerPlayerRespawn: () => this.handlePlayerKO(),
       getGateStates: () => ({
         world: this.world.getGateStates(),
         combat: this.enemies.getZoneGateStatus()

@@ -326,6 +326,10 @@ export class WorldBuilder {
     this.adventure.pressButton(padId);
   }
 
+  public setMusicVisualState(enabled: boolean): void {
+    this.hub.setMusicVisualState(enabled);
+  }
+
   private getActiveCrystalNodes(): CrystalNode[] {
     if (this.activeMode === 'hub' || this.activeMode === 'adventure') {
       return [...this.hub.crystalNodes, ...this.adventure.adventureCrystals];
@@ -355,7 +359,12 @@ export class WorldBuilder {
       if (c.collected) collectedIds.add(c.id);
     }
 
-    return raw.filter((item) => item.kind !== 'crystal' || !collectedIds.has(item.id));
+    const warpActive = this.hub.isWarpCheckpointActive();
+    return raw.filter((item) => {
+      if (item.kind === 'crystal' && collectedIds.has(item.id)) return false;
+      if (item.id === 'hub_warp_checkpoint' && !warpActive) return false;
+      return true;
+    });
   }
 
   public getDamageTargets(): DamageTarget[] {

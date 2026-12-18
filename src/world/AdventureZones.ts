@@ -133,6 +133,7 @@ export class AdventureZones {
   private summitPortalChains?: THREE.Group;
   private summitPortalBolts: THREE.Mesh[] = [];
   private checkpointMiniAnvilRings: THREE.Mesh[] = [];
+  private checkpointHubVortices: THREE.Group[] = [];
   private zombieHubVortex?: THREE.Group;
   private bounceMushrooms: { cap: THREE.Mesh; baseY: number; phase: number }[] = [];
 
@@ -887,6 +888,74 @@ export class AdventureZones {
 
     // Place a Mini Upgrade Station + Free Ammo/Heal Supply Pad right beside every Checkpoint!
     this.addMiniUpgradeAndSupplyStation(`lv${level}`, x, y, z);
+
+    // V6: Place a glowing cyan "🏠 MAIN HUB" walk-in return portal neatly off to the right-back side
+    // so Nolan can choose at ANY checkpoint: pop back to the Hub OR keep climbing!
+    const cpIndex = level === 33 ? 1 : level === 50 ? 2 : 3;
+    const hx = x + 8.6;
+    const hz = z - 2.6;
+    const hubGate = new THREE.Group();
+    hubGate.position.set(hx, y, hz);
+    hubGate.rotation.y = -0.35;
+    this.adventureGroup.add(hubGate);
+
+    const hArch = new THREE.Mesh(
+      new THREE.TorusGeometry(2.05, 0.28, 8, 18, Math.PI),
+      this.goldMat
+    );
+    hArch.position.y = 2.05;
+    hubGate.add(hArch);
+
+    for (const side of [-1, 1]) {
+      const post = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.24, 0.3, 2.2, 6),
+        this.goldMat
+      );
+      post.position.set(side * 2.05, 1.1, 0);
+      hubGate.add(post);
+    }
+
+    const hVortex = new THREE.Group();
+    hVortex.position.set(0, 2.05, 0);
+    const hDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(1.75, 18),
+      new THREE.MeshBasicMaterial({
+        color: 0x00e5ff,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide
+      })
+    );
+    const hSwirl = new THREE.Mesh(
+      new THREE.TorusGeometry(1.15, 0.14, 6, 16),
+      new THREE.MeshBasicMaterial({ color: 0xffd54f })
+    );
+    hVortex.add(hDisc, hSwirl);
+    hubGate.add(hVortex);
+    this.checkpointHubVortices.push(hVortex);
+
+    const hSign = new THREE.Mesh(
+      new THREE.BoxGeometry(3.8, 1.05, 0.16),
+      new THREE.MeshBasicMaterial({
+        map: makeSignTexture('🏠 MAIN HUB', 'WALK IN!', {
+          bg: '#004d66',
+          border: '#00e5ff',
+          titleColor: '#ffffff',
+          subtitleColor: '#ffd54f'
+        })
+      })
+    );
+    hSign.position.set(0, 4.7, 0.2);
+    hubGate.add(hSign);
+
+    this.adventureInteractables.push({
+      id: `cp_return_hub_${cpIndex}`,
+      kind: 'portal',
+      position: new THREE.Vector3(hx, y + 1.4, hz),
+      radius: 3.0,
+      label: '🏠 MAIN HUB (Walk In!)',
+      payload: { targetMode: 'hub', autoEnter: true }
+    });
   }
 
   private buildZone1PinepeakSlopes(): void {
@@ -928,18 +997,32 @@ export class AdventureZones {
       'ground',
       'z1_terrace_1'
     );
+    // Smooth wide low-rise Gorilla-Tag stairs linking y=0 -> y=1.5 (each step <= 0.55m for effortless auto step-up!)
     this.addPlatform(
       this.adventureGroup,
       this.adventureColliders,
       0,
-      0.75,
-      -42.8,
-      7.5,
-      1.5,
-      3.2,
+      0.55,
+      -42.0,
+      10.0,
+      1.1,
+      2.6,
       this.dirtMat,
       'climb',
-      'z1_step_1'
+      'z1_step_1a'
+    );
+    this.addPlatform(
+      this.adventureGroup,
+      this.adventureColliders,
+      0,
+      1.05,
+      -43.4,
+      10.0,
+      1.5,
+      2.6,
+      this.dirtMat,
+      'climb',
+      'z1_step_1b'
     );
 
     this.addPlatform(
@@ -955,18 +1038,32 @@ export class AdventureZones {
       'ground',
       'z1_terrace_2'
     );
+    // Smooth wide low-rise steps linking y=1.5 -> y=3.2
     this.addPlatform(
       this.adventureGroup,
       this.adventureColliders,
       0,
-      2.35,
-      -57.8,
-      7.5,
-      1.7,
-      3.2,
+      2.1,
+      -57.0,
+      10.0,
+      1.6,
+      2.6,
       this.dirtMat,
       'climb',
-      'z1_step_2'
+      'z1_step_2a'
+    );
+    this.addPlatform(
+      this.adventureGroup,
+      this.adventureColliders,
+      0,
+      2.68,
+      -58.5,
+      10.0,
+      1.8,
+      2.6,
+      this.dirtMat,
+      'climb',
+      'z1_step_2b'
     );
 
     this.addPlatform(
@@ -982,19 +1079,28 @@ export class AdventureZones {
       'ground',
       'z1_cp1_plateau'
     );
-    this.addPlatform(
-      this.adventureGroup,
-      this.adventureColliders,
-      0,
-      4.6,
-      -75.5,
-      7.5,
-      2.2,
-      3.4,
-      this.dirtMat,
-      'climb',
-      'z1_step_3'
-    );
+    // Smooth 4-step wide staircase up to Checkpoint 1 plateau (y=3.2 -> 6.0, <=0.6m per step!)
+    const cp1Steps = [
+      { y: 3.8, z: -74.0 },
+      { y: 4.4, z: -75.4 },
+      { y: 5.0, z: -76.8 },
+      { y: 5.55, z: -78.2 }
+    ];
+    cp1Steps.forEach((st, idx) => {
+      this.addPlatform(
+        this.adventureGroup,
+        this.adventureColliders,
+        0,
+        st.y,
+        st.z,
+        10.5,
+        2.0,
+        2.4,
+        this.dirtMat,
+        'climb',
+        `z1_step_3_${idx}`
+      );
+    });
 
     const z1Sign = new THREE.Mesh(
       new THREE.BoxGeometry(6.2, 1.5, 0.22),
@@ -1461,18 +1567,32 @@ export class AdventureZones {
     z3Sign.rotation.y = -0.35;
     this.adventureGroup.add(z3Sign);
 
+    // Wide smooth skybridge & anti-stuck stepping stones across Zone 3!
     this.addPlatform(
       this.adventureGroup,
       this.adventureColliders,
       0,
       24.4,
       -173,
-      5.2,
+      6.8,
       0.85,
       12,
       this.woodMat,
       'ground',
       'z3_bridge_1'
+    );
+    this.addPlatform(
+      this.adventureGroup,
+      this.adventureColliders,
+      0,
+      24.98,
+      -178.6,
+      7.2,
+      0.9,
+      3.0,
+      this.woodMat,
+      'climb',
+      'z3_bridge_1_lip'
     );
 
     addFloatingIsland(0, 25.5, -186, 16, 14, 'z3_island_1', true);
@@ -1482,19 +1602,30 @@ export class AdventureZones {
 
     addFloatingIsland(-10.5, 30.0, -204, 11, 11, 'z3_island_2L', true);
     addFloatingIsland(10.5, 30.0, -204, 11, 11, 'z3_island_2R', true);
-    this.addPlatform(
-      this.adventureGroup,
-      this.adventureColliders,
-      0,
-      28.2,
-      -197,
-      4.5,
-      0.8,
-      11,
-      this.woodMat,
-      'climb',
-      'z3_bridge_2'
-    );
+    // Smooth wide ascending bridge steps from Island 1 (25.5) -> Cross Bridge (30.0)
+    const z3Bridge2Steps = [
+      { y: 26.1, z: -193.2 },
+      { y: 26.7, z: -194.8 },
+      { y: 27.3, z: -196.4 },
+      { y: 27.95, z: -198.0 },
+      { y: 28.6, z: -199.6 },
+      { y: 29.3, z: -201.2 }
+    ];
+    z3Bridge2Steps.forEach((st, i) => {
+      this.addPlatform(
+        this.adventureGroup,
+        this.adventureColliders,
+        0,
+        st.y,
+        st.z,
+        6.2,
+        0.9,
+        2.6,
+        this.woodMat,
+        'climb',
+        `z3_bridge_2_${i}`
+      );
+    });
     this.addPlatform(
       this.adventureGroup,
       this.adventureColliders,
@@ -1502,28 +1633,39 @@ export class AdventureZones {
       30.0,
       -204,
       12,
-      0.8,
-      4.8,
+      0.85,
+      6.0,
       this.woodMat,
       'ground',
       'z3_cross_bridge'
     );
     this.addBouncyMushroom(this.adventureGroup, this.adventureColliders, 0, 30.0, -205, 1.85, 20.5, 'z3_mush_3');
 
-    addFloatingIsland(0, 34.0, -222, 18, 16, 'z3_island_cp3', true);
-    this.addPlatform(
-      this.adventureGroup,
-      this.adventureColliders,
-      0,
-      32.2,
-      -212,
-      5.0,
-      0.8,
-      10,
-      this.woodMat,
-      'climb',
-      'z3_bridge_3'
-    );
+    addFloatingIsland(0, 34.0, -222, 22, 18, 'z3_island_cp3', true);
+    // Smooth wide ascending steps from Cross Bridge (30.0) -> CP3 Island (34.0)
+    const z3Bridge3Steps = [
+      { y: 30.6, z: -207.8 },
+      { y: 31.2, z: -209.2 },
+      { y: 31.8, z: -210.6 },
+      { y: 32.4, z: -212.0 },
+      { y: 33.0, z: -213.4 },
+      { y: 33.55, z: -214.8 }
+    ];
+    z3Bridge3Steps.forEach((st, i) => {
+      this.addPlatform(
+        this.adventureGroup,
+        this.adventureColliders,
+        0,
+        st.y,
+        st.z,
+        6.8,
+        0.9,
+        2.4,
+        this.woodMat,
+        'climb',
+        `z3_bridge_3_${i}`
+      );
+    });
 
     this.addCheckpointBeacon(
       90,
@@ -1534,32 +1676,33 @@ export class AdventureZones {
       'LV 90'
     );
 
-    this.addPlatform(
-      this.adventureGroup,
-      this.adventureColliders,
-      0,
-      36.0,
-      -233,
-      6.4,
-      1.0,
-      6.0,
-      this.ruinsMat,
-      'climb',
-      'z3_summit_step1'
-    );
-    this.addPlatform(
-      this.adventureGroup,
-      this.adventureColliders,
-      0,
-      38.0,
-      -238,
-      6.4,
-      1.0,
-      6.0,
-      this.ruinsMat,
-      'climb',
-      'z3_summit_step2'
-    );
+    // Smooth wide grand stairway from CP3 Island (34.0) -> Summit Altar (40.0), <= 0.6m per step!
+    const summitSteps = [
+      { y: 34.6, z: -231.0 },
+      { y: 35.2, z: -232.3 },
+      { y: 35.8, z: -233.6 },
+      { y: 36.4, z: -234.9 },
+      { y: 37.0, z: -236.2 },
+      { y: 37.6, z: -237.5 },
+      { y: 38.2, z: -238.8 },
+      { y: 38.8, z: -240.1 },
+      { y: 39.4, z: -241.4 }
+    ];
+    summitSteps.forEach((st, i) => {
+      this.addPlatform(
+        this.adventureGroup,
+        this.adventureColliders,
+        0,
+        st.y,
+        st.z,
+        7.6,
+        1.0,
+        2.4,
+        this.ruinsMat,
+        'climb',
+        `z3_summit_step_${i}`
+      );
+    });
     this.addBouncyMushroom(this.adventureGroup, this.adventureColliders, -5.5, 34.0, -228, 1.75, 21.0, 'z3_mush_summit');
 
     addFloatingIsland(0, 40.0, -252, 24, 22, 'z3_summit_altar', true);
@@ -2215,6 +2358,11 @@ export class AdventureZones {
           0.75 + Math.sin(time * 16 + i * 1.7) * 0.42
         );
       }
+    }
+
+    // Spin Checkpoint Main Hub Return Portals
+    for (const hv of this.checkpointHubVortices) {
+      hv.rotation.z = time * 1.9;
     }
 
     if (this.zombieHubVortex) {

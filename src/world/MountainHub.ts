@@ -578,6 +578,18 @@ export class MountainHub {
   private hardcoreGlowMat?: THREE.MeshBasicMaterial;
   private safeZoneRingMesh?: THREE.Mesh;
 
+  // V6: Hub Checkpoint Fast-Travel Warp Pad + Physical 3D Jukebox Music Button
+  private warpCpGroup = new THREE.Group();
+  private warpCpRing?: THREE.Mesh;
+  private warpCpCrystal?: THREE.Mesh;
+  private warpCpSignMesh?: THREE.Mesh;
+  private lastWarpCpLevel: number = -1;
+  private warpCpActive = false;
+
+  private jukeboxSignMesh?: THREE.Mesh;
+  private jukeboxNoteMesh?: THREE.Mesh;
+  private musicVisualOn = true;
+
   private onTutorialTargetHit?: (hitCount: number, pos: THREE.Vector3) => void;
   private onPhysicalPadHit?: (padId: string, pos: THREE.Vector3) => void;
   public readonly physicalButtons: PhysicalArcadeButton[] = [];
@@ -619,6 +631,8 @@ export class MountainHub {
     this.buildWaterfallAndPond();
     this.buildPlaygroundToys();
     this.buildSlapLaunchCannon();
+    this.buildCheckpointWarpPad();
+    this.buildJukeboxMusicButton();
     this.buildNolansIdeaWorkshop();
     this.buildTutorialLane();
     this.buildMonkPlushShop();
@@ -648,6 +662,32 @@ export class MountainHub {
   public pressButton(padId: string): void {
     const btn = this.physicalButtons.find((b) => b.id === padId);
     if (btn) btn.pressAnim = 0.26;
+  }
+
+  public isWarpCheckpointActive(): boolean {
+    return this.warpCpActive;
+  }
+
+  public setMusicVisualState(enabled: boolean): void {
+    if (this.musicVisualOn === enabled) return;
+    this.musicVisualOn = enabled;
+    if (this.jukeboxSignMesh) {
+      const mat = this.jukeboxSignMesh.material as THREE.MeshBasicMaterial;
+      mat.map?.dispose();
+      mat.map = makeSignTexture(
+        enabled ? '🎵 MUSIC ON' : '🔇 MUSIC OFF',
+        'SLAP OR SHOOT!',
+        {
+          bg: enabled ? '#1a237e' : '#37474f',
+          border: enabled ? '#00e5ff' : '#ff8a80',
+          titleColor: enabled ? '#ffea00' : '#cfd8dc',
+          subtitleColor: '#ffffff',
+          width: 768,
+          height: 300
+        }
+      );
+      mat.needsUpdate = true;
+    }
   }
 
   public setMirrorPose(pose: MirrorPose | null): void {
@@ -1215,6 +1255,176 @@ export class MountainHub {
         launchOrigin: new THREE.Vector3(7.2, 3.4, -21.5),
         launchVelocity: new THREE.Vector3(-2.5, 20.5, -31)
       }
+    });
+  }
+
+  /**
+   * V6: Glowing Gold "⚡ WARP TO CP" fast-travel pad right near the North Adventure archway!
+   * Auto-hides when checkpointLevel === 0, and lights up when Nolan has reached CP 1, 2, or 3!
+   */
+  private buildCheckpointWarpPad(): void {
+    this.warpCpGroup.position.set(-5.6, 0, -19.2);
+    this.warpCpGroup.rotation.y = 0.12;
+    this.warpCpGroup.visible = false;
+    this.group.add(this.warpCpGroup);
+
+    const padBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.15, 2.45, 0.35, 16),
+      this.goldMat
+    );
+    padBase.position.y = 0.18;
+    this.warpCpGroup.add(padBase);
+
+    const glowDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(1.85, 20),
+      new THREE.MeshBasicMaterial({
+        color: 0xffea00,
+        transparent: true,
+        opacity: 0.78
+      })
+    );
+    glowDisc.rotation.x = -Math.PI / 2;
+    glowDisc.position.y = 0.38;
+    this.warpCpGroup.add(glowDisc);
+
+    this.warpCpRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.9, 0.14, 8, 22),
+      new THREE.MeshBasicMaterial({
+        color: 0x00e5ff,
+        transparent: true,
+        opacity: 0.88
+      })
+    );
+    this.warpCpRing.rotation.x = Math.PI / 2;
+    this.warpCpRing.position.y = 1.25;
+    this.warpCpGroup.add(this.warpCpRing);
+
+    this.warpCpCrystal = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.62, 0),
+      new THREE.MeshBasicMaterial({ color: 0xffea00 })
+    );
+    this.warpCpCrystal.position.y = 2.4;
+    this.warpCpGroup.add(this.warpCpCrystal);
+
+    this.warpCpSignMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(4.4, 1.35, 0.2),
+      new THREE.MeshBasicMaterial({
+        map: makeSignTexture('⚡ WARP TO CP 1', 'WALK IN!', {
+          bg: '#4a148c',
+          border: '#ffd54f',
+          titleColor: '#ffea00',
+          subtitleColor: '#80f0ff'
+        })
+      })
+    );
+    this.warpCpSignMesh.position.set(0, 3.85, -0.5);
+    this.warpCpGroup.add(this.warpCpSignMesh);
+
+    this.interactables.push({
+      id: 'hub_warp_checkpoint',
+      kind: 'portal',
+      position: new THREE.Vector3(-5.6, 1.4, -19.2),
+      radius: 3.0,
+      label: '⚡ WARP TO CHECKPOINT!',
+      payload: { warpToCheckpoint: true, autoEnter: true }
+    });
+  }
+
+  /**
+   * V6: Physical 3D Slappable / Shootable Jukebox Button right near spawn for instant VR music toggle!
+   */
+  private buildJukeboxMusicButton(): void {
+    const jx = 4.4;
+    const jz = 6.2;
+    const jGroup = new THREE.Group();
+    jGroup.position.set(jx, 0, jz);
+    jGroup.rotation.y = -0.45;
+    this.group.add(jGroup);
+
+    // Colorful retro cartoon Jukebox pedestal
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(1.7, 1.35, 1.25),
+      new THREE.MeshLambertMaterial({ color: 0x3949ab })
+    );
+    body.position.y = 0.68;
+    jGroup.add(body);
+
+    const trim = new THREE.Mesh(
+      new THREE.BoxGeometry(1.85, 0.2, 1.38),
+      this.goldMat
+    );
+    trim.position.y = 1.38;
+    jGroup.add(trim);
+
+    // Big neon cyan/magenta 3D slappable/shootable arcade button!
+    const btnCap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.55, 0.62, 0.34, 14),
+      new THREE.MeshLambertMaterial({
+        color: 0x00e5ff,
+        emissive: 0x00b0ff,
+        emissiveIntensity: 0.65
+      })
+    );
+    btnCap.position.y = 1.62;
+    jGroup.add(btnCap);
+
+    // Bouncing golden music crystal hovering over jukebox
+    this.jukeboxNoteMesh = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.32, 0),
+      new THREE.MeshBasicMaterial({ color: 0xffea00 })
+    );
+    this.jukeboxNoteMesh.position.y = 2.35;
+    jGroup.add(this.jukeboxNoteMesh);
+
+    this.jukeboxSignMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(2.8, 1.05, 0.14),
+      new THREE.MeshBasicMaterial({
+        map: makeSignTexture('🎵 MUSIC ON', 'SLAP OR SHOOT!', {
+          bg: '#1a237e',
+          border: '#00e5ff',
+          titleColor: '#ffea00',
+          subtitleColor: '#ffffff',
+          width: 768,
+          height: 300
+        })
+      })
+    );
+    this.jukeboxSignMesh.position.set(0, 3.1, -0.35);
+    jGroup.add(this.jukeboxSignMesh);
+
+    const worldPos = new THREE.Vector3(jx, 1.62, jz);
+    this.physicalButtons.push({
+      id: 'hub_btn_music',
+      capMesh: btnCap,
+      baseY: 1.62,
+      pressAnim: 0,
+      worldPos,
+      damageTarget: {
+        id: 'hub_btn_music',
+        kind: 'target_dummy',
+        team: 'neutral',
+        position: worldPos,
+        radius: 0.9,
+        hp: 9999,
+        maxHp: 9999,
+        alive: true,
+        onHit: (_dmg, hitPos) => {
+          this.pressButton('hub_btn_music');
+          this.onPhysicalPadHit?.('hub_btn_music', hitPos);
+        }
+      }
+    });
+
+    this.colliders.push(
+      createBoxFromCenterSize(jx, 0.72, jz, 1.85, 1.44, 1.4, 'wall', undefined, 'hub_jukebox')
+    );
+    this.interactables.push({
+      id: 'hub_btn_music',
+      kind: 'shop',
+      position: worldPos,
+      radius: 2.2,
+      label: '🎵 MUSIC ON / OFF',
+      payload: { musicToggle: true }
     });
   }
 
@@ -2840,6 +3050,42 @@ export class MountainHub {
       this.cannonBarrelGroup.position.z = Math.sin(p * Math.PI) * 0.65;
       this.cannonMuzzleRing.scale.setScalar(1 + (1 - p) * 2.4);
       (this.cannonMuzzleRing.material as THREE.MeshBasicMaterial).opacity = p * 0.9;
+    }
+
+    // 4b. V6 Checkpoint Fast-Travel Warp Pad visibility & animation + Jukebox note bob
+    const cpLvl = playerState.hardcoreNoCheckpoints ? 0 : playerState.checkpointLevel;
+    this.warpCpActive = cpLvl > 0;
+    this.warpCpGroup.visible = this.warpCpActive;
+    if (this.warpCpActive) {
+      if (this.lastWarpCpLevel !== cpLvl && this.warpCpSignMesh) {
+        this.lastWarpCpLevel = cpLvl;
+        const cpNum = cpLvl >= 90 ? 3 : cpLvl >= 50 ? 2 : 1;
+        const mat = this.warpCpSignMesh.material as THREE.MeshBasicMaterial;
+        mat.map?.dispose();
+        mat.map = makeSignTexture(`⚡ WARP TO CP ${cpNum}`, `LV ${cpLvl} • WALK IN!`, {
+          bg: '#4a148c',
+          border: '#ffd54f',
+          titleColor: '#ffea00',
+          subtitleColor: '#80f0ff'
+        });
+        mat.needsUpdate = true;
+      }
+      if (this.warpCpRing) {
+        const p = (time * 0.95) % 1;
+        this.warpCpRing.position.y = 0.45 + p * 2.3;
+        this.warpCpRing.scale.setScalar(0.85 + p * 0.25);
+        (this.warpCpRing.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.9;
+      }
+      if (this.warpCpCrystal) {
+        this.warpCpCrystal.rotation.y = time * 2.2;
+        this.warpCpCrystal.position.y = 2.4 + Math.sin(time * 3.0) * 0.22;
+      }
+    }
+
+    if (this.jukeboxNoteMesh) {
+      this.jukeboxNoteMesh.rotation.y = time * 2.4;
+      this.jukeboxNoteMesh.position.y =
+        2.35 + (this.musicVisualOn ? Math.sin(time * 5.2) * 0.16 : 0);
     }
 
     // 5. Nodding Monk Plush Shopkeeper

@@ -47,17 +47,17 @@ npm run play
 
 ## 🎮 Controls
 
-### 🥽 Meta Quest 3 VR Controls
+### 🥽 Meta Quest 3 VR Controls (Pure Gorilla-Tag Arms-Only!)
 | Action | Control |
 |---|---|
-| **Move / Run / Climb (Standing Gorilla-Tag!)** | Lower your arms naturally while standing and push/slap the ground, ramps, walls, or bounce mushrooms with your **Monk Plush palms**! |
-| **Walk / Jump / Snap Turn** | **Left Thumbstick** move • **A / X Button** jump • **Right Thumbstick** crisp 35° snap turn |
+| **Move / Run / Bound / Climb (ARMS ONLY!)** | Your waist sits low like Gorilla Tag — swing & slap the ground, ramps, walls, or mushrooms with your **Monk Plush palms** to run, climb, & leap! *(Pure arms-only movement — no stick walking!)* |
+| **Snap Turn** | **Right Thumbstick** crisp 35° snap turn |
 | **Shoot Weapon / Plane Cannons / Gatling** | **Right or Left Trigger** (built-in VR Laser Sight + automatic seamless reload!) |
 | **Plane Afterburner Boost** | **Left Trigger** while flying! |
 | **Throw Cartoon Grenade / Drop Sky Bomb** | **Right B Button** |
 | **Throw Smoke Bomb (Blinds Enemies!)** | **Left Y Button** |
-| **Buy Shop Items / Upgrade Gun (Zero Menus!)** | **SLAP, SHOOT, or GRIP** the giant 3D glowing arcade buttons on the Shop counter or Upgrade Pedestal! |
-| **Enter Any Portal** | Just **WALK or JUMP straight in**! |
+| **Buy Shop Items / Upgrade Gun / Toggle Music (Zero Menus!)** | **SLAP, SHOOT, or GRIP** the giant 3D glowing arcade buttons on the Shop counter, Upgrade Pedestal, or Hub Jukebox (`🎵 MUSIC`)! |
+| **Enter Any Portal / Return to Hub / Warp to Checkpoint** | Just **BOUND or SLAP straight in**! Every Checkpoint has a **`🏠 MAIN HUB`** portal, and the Hub has a **`⚡ WARP TO CP`** pad to jump right back! |
 | **Pet & Help Scout (Your 3-Legged Boxer!)** | Reach out and **pat Scout's head/back** with your Monk Plush palm (or press **Grip** nearby) to heal him to 100%, shower hearts, & unleash **Super Scout Mode!** |
 | **Check Wrist Display** | Glance at your **Left Monk Plush Wrist** for 3 giant visual bars: **❤️ HP**, **💎 Crystals + 🔫 Ammo**, and **🐾 Scout HP**! |
 

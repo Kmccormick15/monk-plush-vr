@@ -164,14 +164,16 @@ export class CollisionWorld {
   }
 
   /**
-   * Resolves a player sphere against all solid ColliderBoxes (2-pass for clean corners & ramps).
-   * Mutates `center` in place.
+   * Resolves a player sphere against all solid ColliderBoxes with automatic smooth step-up
+   * (STEP_UP_MAX = 0.68m) and 3 iterative passes so Gorilla-Tag arm running never snags on
+   * stairs, terrace edges, bridge seams, or corners! Mutates `center` in place.
    */
   public resolvePlayerSphere(
     center: THREE.Vector3,
     radius: number,
     outPush?: THREE.Vector3
   ): SphereCollisionResult {
+    const STEP_UP_MAX = 0.68;
     const startX = center.x;
     const startY = center.y;
     const startZ = center.z;
@@ -192,7 +194,7 @@ export class CollisionWorld {
     let isClimbable = false;
     const resultNormal = new THREE.Vector3(0, 1, 0);
 
-    for (let pass = 0; pass < 2; pass++) {
+    for (let pass = 0; pass < 3; pass++) {
       for (let i = 0; i < candidates.length; i++) {
         const box = candidates[i];
         if (!this.isSolidForPhysics(box)) continue;
@@ -250,6 +252,47 @@ export class CollisionWorld {
             this._norm.set(0, 0, 1);
           }
           pushDist = minPen + radius;
+        }
+
+        // Anti-stuck automatic smooth step-up: if hitting the vertical side of a low ledge/step
+        // whose top is within STEP_UP_MAX (0.68m) above the sphere bottom, glide smoothly UP onto it!
+        const feetY = center.y - radius;
+        const stepDelta = box.max.y - feetY;
+        const isSideHit = this._norm.y < 0.55 && this._norm.y > -0.35;
+        if (
+          isSideHit &&
+          stepDelta > 0 &&
+          stepDelta <= STEP_UP_MAX &&
+          center.y >= box.min.y &&
+          box.tag !== 'bounce'
+        ) {
+          const steppedCenterY = box.max.y + radius + 0.004;
+          // Ensure headroom is clear before stepping up
+          let headroomClear = true;
+          for (let j = 0; j < candidates.length; j++) {
+            const other = candidates[j];
+            if (other === box || !this.isSolidForPhysics(other)) continue;
+            if (
+              center.x + radius * 0.7 > other.min.x &&
+              center.x - radius * 0.7 < other.max.x &&
+              center.z + radius * 0.7 > other.min.z &&
+              center.z - radius * 0.7 < other.max.z &&
+              steppedCenterY + radius > other.min.y &&
+              steppedCenterY - radius < other.max.y
+            ) {
+              headroomClear = false;
+              break;
+            }
+          }
+          if (headroomClear) {
+            center.y = Math.max(center.y, steppedCenterY);
+            collided = true;
+            grounded = true;
+            hitBox = box;
+            resultNormal.set(0, 1, 0);
+            if (box.tag === 'climb') isClimbable = true;
+            continue;
+          }
         }
 
         center.addScaledVector(this._norm, pushDist);
