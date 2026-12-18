@@ -10,9 +10,9 @@ export interface DesktopHudCallbacks {
 }
 
 const TUTORIAL_STEPS = [
-  'STEP 1/3: Slap-Move (WASD / Shift Dash) to the glowing Crystal Bin!',
-  'STEP 2/3: Grab a Crystal & Press [E] at the Sell Bin to earn gems!',
-  'STEP 3/3: Shoot all 3 Shooting Gallery Targets for +50 Bonus Crystals!'
+  'STEP 1: Slap-Move to Crystal Bin!',
+  'STEP 2: Sell a Crystal [E]!',
+  'STEP 3: Pop 3 Targets!'
 ];
 
 export class DesktopHud {
@@ -260,8 +260,8 @@ export class DesktopHud {
           display:none; padding:7px 11px; border-radius:14px;
           border-color:rgba(56,189,248,0.55); transition:border-color 0.2s ease, box-shadow 0.2s ease;
         ">
-          <div style="display:flex; justify-content:space-between; align-items:center; font-weight:900; font-size:0.76rem; margin-bottom:4px;">
-            <span style="color:#fff59d;">🐾 BOXER BUDDY</span>
+          <div style="display:flex; justify-content:space-between; align-items:center; font-weight:900; font-size:0.78rem; margin-bottom:4px;">
+            <span style="color:#fff59d;">🐾 SCOUT</span>
             <span id="hud-buddy-status" style="
               font-size:0.66rem; padding:1px 7px; border-radius:999px;
               background:rgba(56,189,248,0.22); border:1.5px solid #38bdf8; color:#bae6fd;
@@ -400,8 +400,8 @@ export class DesktopHud {
         </div>
 
         <div style="display:flex; justify-content:space-between; align-items:baseline; margin-top:4px;">
-          <span style="font-size:0.76rem; color:#94a3b8; font-weight:800;">AMMO / SHELLS</span>
-          <span id="hud-ammo-text" style="font-size:1.15rem; font-weight:900; color:#ffeb3b;">16 / 48</span>
+          <span style="font-size:0.76rem; color:#94a3b8; font-weight:800;">AMMO</span>
+          <span id="hud-ammo-text" style="font-size:1.25rem; font-weight:900; color:#ffeb3b;">∞</span>
         </div>
 
         <!-- 3-Copy Upgrade Indicators -->
@@ -517,7 +517,7 @@ export class DesktopHud {
       const isSuper = b.state === 'super_boost' || b.boostTimer > 0;
       if (needsHelp) {
         this.buddyHpFillEl.style.background = 'linear-gradient(90deg,#d32f2f,#ff5252)';
-        this.buddyStatusEl.textContent = '❤️ HELP BUDDY [F/PET]!';
+        this.buddyStatusEl.textContent = '❤️ PET SCOUT [F]!';
         this.buddyStatusEl.style.background = 'rgba(255,82,82,0.32)';
         this.buddyStatusEl.style.borderColor = '#ff5252';
         this.buddyStatusEl.style.color = '#ffcdd2';
@@ -525,7 +525,7 @@ export class DesktopHud {
         this.buddyCardEl.style.boxShadow = '0 0 16px rgba(255,82,82,0.55)';
       } else if (isSuper) {
         this.buddyHpFillEl.style.background = 'linear-gradient(90deg,#ffd54f,#ff9800)';
-        this.buddyStatusEl.textContent = `⚡ SUPER GOOD BOY! (${Math.ceil(b.boostTimer)}s)`;
+        this.buddyStatusEl.textContent = `⚡ SUPER SCOUT! (${Math.ceil(b.boostTimer)}s)`;
         this.buddyStatusEl.style.background = 'rgba(255,213,79,0.28)';
         this.buddyStatusEl.style.borderColor = '#ffd54f';
         this.buddyStatusEl.style.color = '#fff59d';
@@ -540,8 +540,8 @@ export class DesktopHud {
           b.state === 'guarding'
             ? '🛡️ GUARDING'
             : b.state === 'fetching'
-              ? '💎 FETCHING'
-              : '🐾 FOLLOWING [F PET]';
+              ? '🦴 FETCHING'
+              : '🐾 SCOUT [F PET]';
         this.buddyStatusEl.textContent = label;
         this.buddyStatusEl.style.background = 'rgba(56,189,248,0.22)';
         this.buddyStatusEl.style.borderColor = '#38bdf8';
@@ -572,8 +572,8 @@ export class DesktopHud {
     this.weaponTierEl.style.background = snap.hasGatlingBonus ? '#d97706' : '#0284c7';
     this.ammoTextEl.textContent =
       snap.activeWeapon === 'acorn_pistol'
-        ? `${snap.ammoInMag} / ∞`
-        : `${snap.ammoInMag} / ${snap.shells}`;
+        ? '∞'
+        : `${Math.max(0, snap.shells + snap.ammoInMag)} SHELLS`;
 
     const copiesKey = `${snap.upgradedGunCopies}|${snap.killsWithCurrentCopy}|${snap.weaponTier}`;
     if (copiesKey !== this.lastCopiesKey) {

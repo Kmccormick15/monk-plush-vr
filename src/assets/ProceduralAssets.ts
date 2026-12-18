@@ -49,6 +49,8 @@ export interface BoxerBuddyRig {
   setSuperAura: (active: boolean) => void;
 }
 
+export type ScoutBuddyRig = BoxerBuddyRig;
+
 const textureCache = new Map<string, THREE.CanvasTexture>();
 
 function makeCanvas(width: number, height: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -1336,7 +1338,7 @@ export function createVRPlushArm(skinIdOrDef: string | SkinDef, side: 'left' | '
  */
 export function createBoxerBuddyMesh(): BoxerBuddyRig {
   const group = new THREE.Group();
-  group.name = 'BoxerBuddy';
+  group.name = 'ScoutBoxerBuddy';
 
   const body = new THREE.Group();
   group.add(body);
@@ -1726,3 +1728,6 @@ export function createBoxerBuddyMesh(): BoxerBuddyRig {
     setSuperAura
   };
 }
+
+/** Alias for Kevin & Nolan's three-legged Boxer sidekick, Scout! */
+export const createScoutMesh = createBoxerBuddyMesh;

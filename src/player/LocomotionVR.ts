@@ -8,11 +8,7 @@ import {
   VehicleMode,
   VRHandState
 } from '../types';
-import {
-  createVRPlushArm,
-  getSkinDef,
-  VRPlushArmRig
-} from '../assets/ProceduralAssets';
+import { createVRPlushArm, getSkinDef, VRPlushArmRig } from '../assets/ProceduralAssets';
 import { SoundEngine } from '../audio/SoundEngine';
 
 export type { MirrorPose };
@@ -21,9 +17,10 @@ const GRAVITY = -19.5;
 const BODY_RADIUS = 0.36;
 const BODY_CENTER_OFFSET = 0.85;
 const DESKTOP_EYE_HEIGHT = 1.48;
-const PALM_RADIUS = 0.165; // Generous Gorilla-Tag palm slap radius for effortless Quest 3 climbing!
+const PALM_RADIUS = 0.18; // Generous Gorilla-Tag palm slap radius for effortless standing floor reach & climbing!
 const MAX_LAUNCH_SPEED = 18.0;
 const SNAP_TURN_ANGLE = THREE.MathUtils.degToRad(35);
+const EVENT_HOLD_SAFETY_MS = 3000;
 
 function createEmptyVRHand(): VRHandState {
   return {
@@ -52,9 +49,19 @@ function isSolidCollider(box: ColliderBox): boolean {
 
 interface XRControllerEventState {
   selectHeld: boolean;
+  selectSinceMs: number;
   selectJustPressed: boolean;
   squeezeHeld: boolean;
+  squeezeSinceMs: number;
   squeezeJustPressed: boolean;
+}
+
+export interface StandingPalmReachResult {
+  standingEyeHeight: number;
+  rawHandY: number;
+  virtualPalmY: number;
+  palmRadius: number;
+  reachesFloor: boolean;
 }
 
 export class LocomotionVR {
@@ -74,7 +81,7 @@ export class LocomotionVR {
   private readonly vrLaserDotMat: THREE.MeshBasicMaterial;
   private laserSightOverride: boolean | null = null;
 
-  // WebXR controller groups & event-backed states (100% reliable on Meta Quest 3 Touch Plus!)
+  // WebXR controller groups & event-backed states (live-gamepad authoritative, NEVER sticks!)
   private readonly controller0: THREE.XRTargetRaySpace;
   private readonly controller1: THREE.XRTargetRaySpace;
   private readonly ctrlEventState = new Map<THREE.XRTargetRaySpace, XRControllerEventState>();
@@ -87,6 +94,13 @@ export class LocomotionVR {
   private vrSupported = false;
   private onVRChangeCallbacks: Array<(inVR: boolean) => void> = [];
 
+  // Standing HMD eye height calibration for Gorilla-Tag standing floor reach (no squatting!)
+  private standingEyeHeight = 1.35;
+  private readonly leftVirtualLocal = new THREE.Vector3();
+  private readonly rightVirtualLocal = new THREE.Vector3();
+  private leftContactFloorY: number | null = null;
+  private rightContactFloorY: number | null = null;
+
   // Physics state
   private readonly velocity = new THREE.Vector3();
   private grounded = false;
@@ -95,7 +109,7 @@ export class LocomotionVR {
   private slapSoundCooldown = 0;
   private snapTurnReady = true;
 
-  // Gorilla-Tag palm tracking (in rig-local coordinates)
+  // Gorilla-Tag palm tracking (in rig-local virtual palm coordinates)
   private readonly prevLeftLocal = new THREE.Vector3();
   private readonly prevRightLocal = new THREE.Vector3();
   private hasPrevLeft = false;
@@ -158,6 +172,7 @@ export class LocomotionVR {
   private readonly _v2 = new THREE.Vector3();
   private readonly _v3 = new THREE.Vector3();
   private readonly _v4 = new THREE.Vector3();
+  private readonly _v5 = new THREE.Vector3();
   private readonly _q1 = new THREE.Quaternion();
   private readonly _up = new THREE.Vector3(0, 1, 0);
   private readonly _forward = new THREE.Vector3();
@@ -211,7 +226,7 @@ export class LocomotionVR {
     this.desktopPitchPivot.add(this.camera);
     this.playerRig.add(this.desktopPitchPivot);
 
-    // Dynamic cartoonish Monk Plush arms (in VR: sleek forearm + paw anchored strictly to tracked controllers!)
+    // Dynamic cartoonish Monk Plush arms (in VR: sleek forearm + paw anchored to extended Gorilla-Tag reach!)
     this.leftArmRig = createVRPlushArm('classic', 'left');
     this.rightArmRig = createVRPlushArm('classic', 'right');
     this.playerRig.add(this.leftArmRig.root, this.rightArmRig.root);
@@ -257,6 +272,7 @@ export class LocomotionVR {
 
     this.renderer.xr.addEventListener('sessionstart', () => {
       this.isVR = true;
+      this.standingEyeHeight = 1.35;
       this.sound.unlock();
       // In VR, HMD handles height & orientation from local-floor origin
       this.desktopPitchPivot.position.set(0, 0, 0);
@@ -265,6 +281,7 @@ export class LocomotionVR {
       this.camera.rotation.set(0, 0, 0);
       this.hasPrevLeft = false;
       this.hasPrevRight = false;
+      this.resetXREventStates();
       this.syncActiveXRInputSources();
       this.onVRChangeCallbacks.forEach((cb) => cb(true));
     });
@@ -275,12 +292,7 @@ export class LocomotionVR {
       this.rightXRSource = null;
       this.leftControllerGroup = null;
       this.rightControllerGroup = null;
-      this.ctrlEventState.forEach((st) => {
-        st.selectHeld = false;
-        st.selectJustPressed = false;
-        st.squeezeHeld = false;
-        st.squeezeJustPressed = false;
-      });
+      this.resetXREventStates();
       this.desktopPitchPivot.position.set(0, DESKTOP_EYE_HEIGHT, 0);
       this.desktopPitchPivot.rotation.set(this.pitch, 0, 0);
       this.camera.position.set(0, 0, 0);
@@ -293,11 +305,24 @@ export class LocomotionVR {
     this.checkVRSupport();
   }
 
+  private resetXREventStates(): void {
+    this.ctrlEventState.forEach((st) => {
+      st.selectHeld = false;
+      st.selectSinceMs = 0;
+      st.selectJustPressed = false;
+      st.squeezeHeld = false;
+      st.squeezeSinceMs = 0;
+      st.squeezeJustPressed = false;
+    });
+  }
+
   private bindXRControllerEvents(ctrl: THREE.XRTargetRaySpace): void {
     const state: XRControllerEventState = {
       selectHeld: false,
+      selectSinceMs: 0,
       selectJustPressed: false,
       squeezeHeld: false,
+      squeezeSinceMs: 0,
       squeezeJustPressed: false
     };
     this.ctrlEventState.set(ctrl, state);
@@ -327,9 +352,10 @@ export class LocomotionVR {
       }
     });
 
-    // Native WebXR trigger & grip events — ensures 100% detection on Quest 3 Touch Plus & Hand Tracking!
+    // Native WebXR trigger & grip rising-edge events (backed by live gamepad authority so they NEVER stick!)
     ctrl.addEventListener('selectstart', () => {
       state.selectHeld = true;
+      state.selectSinceMs = performance.now();
       state.selectJustPressed = true;
     });
     ctrl.addEventListener('selectend', () => {
@@ -337,6 +363,7 @@ export class LocomotionVR {
     });
     ctrl.addEventListener('squeezestart', () => {
       state.squeezeHeld = true;
+      state.squeezeSinceMs = performance.now();
       state.squeezeJustPressed = true;
     });
     ctrl.addEventListener('squeezeend', () => {
@@ -346,10 +373,18 @@ export class LocomotionVR {
 
   private assignControllerHandedness(ctrl: THREE.XRTargetRaySpace, source: XRInputSource): void {
     if (source.handedness === 'left') {
+      if (this.rightControllerGroup === ctrl) {
+        this.rightControllerGroup = null;
+        this.rightXRSource = null;
+      }
       this.leftXRSource = source;
       this.leftControllerGroup = ctrl;
       this.hasPrevLeft = false;
     } else if (source.handedness === 'right') {
+      if (this.leftControllerGroup === ctrl) {
+        this.leftControllerGroup = null;
+        this.leftXRSource = null;
+      }
       this.rightXRSource = source;
       this.rightControllerGroup = ctrl;
       this.hasPrevRight = false;
@@ -364,7 +399,7 @@ export class LocomotionVR {
     }
   }
 
-  /** Fallback sync in case Quest 3 inputSources are already attached when session starts */
+  /** Re-syncs active Quest 3 inputSources if controllers attach, wake from sleep, or swap handedness */
   private syncActiveXRInputSources(): void {
     const session = this.renderer.xr.getSession();
     if (!session) return;
@@ -372,12 +407,84 @@ export class LocomotionVR {
     for (let i = 0; i < sources.length && i < 2; i++) {
       const src = sources[i];
       const ctrl = i === 0 ? this.controller0 : this.controller1;
-      if (src.handedness === 'left' && !this.leftXRSource) {
+      if (src.handedness === 'left' && (!this.leftXRSource || !this.leftXRSource.gamepad)) {
         this.assignControllerHandedness(ctrl, src);
-      } else if (src.handedness === 'right' && !this.rightXRSource) {
+      } else if (src.handedness === 'right' && (!this.rightXRSource || !this.rightXRSource.gamepad)) {
         this.assignControllerHandedness(ctrl, src);
       }
     }
+  }
+
+  /**
+   * Computes authentic Gorilla-Tag standing monkey-arm palm position in rig-local space!
+   * - When hands are raised at chest/aim height (`y >= chestY`), palms stay 1:1 with the controller
+   *   so gun aiming & VR laser sight remain dead-on accurate.
+   * - As hands lower below chest height (`y < chestY`), progressive Gorilla-Arm extension smoothly
+   *   stretches downward so a standing kid (`1.35m` eye height, relaxed hands at `0.68m`) comfortably
+   *   slaps the virtual floor (`y = 0`) WITHOUT crouching or squatting!
+   */
+  public computeVirtualVRPalmLocal(
+    ctrlLocal: THREE.Vector3,
+    headLocal: THREE.Vector3,
+    out: THREE.Vector3,
+    eyeHeightOverride?: number
+  ): THREE.Vector3 {
+    const eyeH = eyeHeightOverride ?? this.standingEyeHeight;
+    const chestY = Math.max(0.72, eyeH - 0.24);
+    const loweredSpan = Math.max(0.32, eyeH * 0.37);
+
+    // Slight horizontal monkey-arm reach expansion (1.24x from head/chest XZ)
+    out.x = headLocal.x + (ctrlLocal.x - headLocal.x) * 1.24;
+    out.z = headLocal.z + (ctrlLocal.z - headLocal.z) * 1.24;
+
+    const belowChest = chestY - ctrlLocal.y;
+    if (belowChest <= 0) {
+      out.y = ctrlLocal.y;
+    } else {
+      const t = Math.min(1.4, belowChest / loweredSpan);
+      out.y = chestY - t * (chestY + 0.04);
+    }
+    return out;
+  }
+
+  /** Programmatic test helper verifying standing VR kids/adults reach the virtual floor cleanly */
+  public simulateVRStandingPalmReach(
+    standingEyeHeight = 1.35,
+    rawHandY = 0.68
+  ): StandingPalmReachResult {
+    const head = new THREE.Vector3(0, standingEyeHeight, 0);
+    const hand = new THREE.Vector3(0.28, rawHandY, -0.32);
+    const out = new THREE.Vector3();
+    this.computeVirtualVRPalmLocal(hand, head, out, standingEyeHeight);
+    return {
+      standingEyeHeight,
+      rawHandY,
+      virtualPalmY: Number(out.y.toFixed(3)),
+      palmRadius: PALM_RADIUS,
+      reachesFloor: out.y - PALM_RADIUS <= 0.02
+    };
+  }
+
+  public getInputHealth(): {
+    isVR: boolean;
+    leftConnected: boolean;
+    rightConnected: boolean;
+    fireHeld: boolean;
+    interactHeld: boolean;
+    pointerLocked: boolean;
+    standingEyeHeight: number;
+    vehicleMode: VehicleMode;
+  } {
+    return {
+      isVR: this.isVR,
+      leftConnected: this.inputState.leftHand.connected,
+      rightConnected: this.inputState.rightHand.connected,
+      fireHeld: this.inputState.fireHeld,
+      interactHeld: Boolean(this.inputState.interactHeld),
+      pointerLocked: this.pointerLocked,
+      standingEyeHeight: this.standingEyeHeight,
+      vehicleMode: this.vehicleMode
+    };
   }
 
   public async checkVRSupport(): Promise<boolean> {
@@ -738,7 +845,7 @@ export class LocomotionVR {
 
   /**
    * World-space aim ray:
-   * - In VR: comes directly from the active weapon controller's exact world position & forward (-Z),
+   * - In VR: comes directly from the visible weaponMount's exact world position & forward (-Z),
    *   matching the VR laser sight 100%!
    * - On Desktop: camera center ray.
    */
@@ -753,11 +860,10 @@ export class LocomotionVR {
         if (this.rightControllerGroup) {
           this.rightArmRig.weaponMount.getWorldPosition(origin);
         } else {
-          aimCtrl.getWorldPosition(origin);
+          this.leftArmRig.handGroup.getWorldPosition(origin);
         }
         aimCtrl.getWorldQuaternion(this._q1);
         direction.set(0, 0, -1).applyQuaternion(this._q1).normalize();
-        // Advance origin slightly past muzzle so shots start cleanly in front of hand
         origin.addScaledVector(direction, 0.14);
         return { origin, direction };
       }
@@ -784,7 +890,8 @@ export class LocomotionVR {
       const hs = hand === 'left' ? this.inputState.leftHand : this.inputState.rightHand;
       const ctrl = hand === 'left' ? this.leftControllerGroup : this.rightControllerGroup;
       if (ctrl && hs.connected) {
-        ctrl.getWorldPosition(origin);
+        const palm = hand === 'left' ? this.leftPalmWorld : this.rightPalmWorld;
+        origin.copy(palm);
         ctrl.getWorldQuaternion(this._q1);
         const forward = new THREE.Vector3(0, 0.25, -1).applyQuaternion(this._q1).normalize();
         velocity.copy(hs.velocity).multiplyScalar(1.35);
@@ -833,8 +940,33 @@ export class LocomotionVR {
     this.recoilAmount = Math.max(0, this.recoilAmount - clampedDt * 0.9);
     this.throwAnimTimer = Math.max(0, this.throwAnimTimer - clampedDt);
 
-    if (this.isVR && (!this.leftXRSource || !this.rightXRSource)) {
-      this.syncActiveXRInputSources();
+    if (this.isVR) {
+      if (
+        !this.leftXRSource ||
+        !this.rightXRSource ||
+        !this.leftXRSource.gamepad ||
+        !this.rightXRSource.gamepad
+      ) {
+        this.syncActiveXRInputSources();
+      }
+      // Calibrate standing eye height smoothly (tracks standing height without dropping when crouching)
+      const hmdY = this.camera.position.y;
+      if (hmdY > 0.7 && hmdY < 2.1) {
+        if (hmdY > this.standingEyeHeight) {
+          this.standingEyeHeight = THREE.MathUtils.lerp(
+            this.standingEyeHeight,
+            THREE.MathUtils.clamp(hmdY, 1.05, 1.85),
+            0.15
+          );
+        } else {
+          // Very slow adaptation downward only if seated/shorter kid entered after taller user
+          this.standingEyeHeight = THREE.MathUtils.lerp(
+            this.standingEyeHeight,
+            THREE.MathUtils.clamp(hmdY, 1.05, 1.85),
+            0.008
+          );
+        }
+      }
     }
 
     this.pollInputs(clampedDt);
@@ -923,21 +1055,27 @@ export class LocomotionVR {
 
       inp.moveX = inp.leftHand.thumbstickX;
       inp.moveZ = -inp.leftHand.thumbstickY;
-      inp.jump = inp.leftHand.buttonA;
-      inp.jumpJustPressed = inp.leftHand.buttonAJustPressed;
+
+      // A (Right) or X (Left) = rock-solid Jump!
+      inp.jump = inp.rightHand.buttonA || inp.leftHand.buttonA;
+      inp.jumpJustPressed = inp.rightHand.buttonAJustPressed || inp.leftHand.buttonAJustPressed;
+
       // Left trigger doubles as afterburner boost inside plane!
       inp.dash = this.vehicleMode === 'plane' ? inp.leftHand.triggerPressed : false;
 
       // Allow EITHER controller trigger to fire so Nolan is NEVER stuck unable to shoot!
-      inp.fireHeld = inp.rightHand.triggerPressed || (this.vehicleMode !== 'plane' && inp.leftHand.triggerPressed);
+      inp.fireHeld =
+        inp.rightHand.triggerPressed ||
+        (this.vehicleMode !== 'plane' && inp.leftHand.triggerPressed);
       inp.fireJustPressed =
         inp.rightHand.triggerJustPressed ||
         (this.vehicleMode !== 'plane' && inp.leftHand.triggerJustPressed);
 
-      inp.grenadeJustPressed = inp.rightHand.buttonAJustPressed || inp.leftHand.buttonAJustPressed;
-      inp.smokeJustPressed = inp.rightHand.buttonBJustPressed || inp.leftHand.buttonBJustPressed;
+      // Right B = Grenade, Left Y = Smoke Bomb (zero conflict with A/X Jump!)
+      inp.grenadeJustPressed = inp.rightHand.buttonBJustPressed;
+      inp.smokeJustPressed = inp.leftHand.buttonBJustPressed;
 
-      // Allow EITHER controller Grip / Squeeze to interact or board/exit vehicles!
+      // Allow EITHER controller Grip / Squeeze to interact, pet Scout, or board/exit vehicles!
       inp.interactHeld = inp.rightHand.gripPressed || inp.leftHand.gripPressed;
       inp.interactJustPressed = inp.rightHand.gripJustPressed || inp.leftHand.gripJustPressed;
       inp.petPressed = inp.interactJustPressed;
@@ -993,6 +1131,11 @@ export class LocomotionVR {
     this.pendingWeaponSlot = null;
   }
 
+  /**
+   * Bulletproof Meta Quest 3 Touch Plus input reader:
+   * Live `source.gamepad.buttons` is ALWAYS authoritative when present so a dropped WebXR
+   * `selectend`/`squeezeend` event can NEVER freeze shooting or gripping mid-game!
+   */
   private pollVRHand(
     source: XRInputSource | null,
     ctrl: THREE.XRTargetRaySpace | null,
@@ -1029,32 +1172,48 @@ export class LocomotionVR {
       out.velocity.copy(out.position).sub(prevPos).divideScalar(dt);
     }
 
+    const nowMs = performance.now();
     const evState = this.ctrlEventState.get(ctrl);
     const gp = source.gamepad;
 
-    let trigVal = evState?.selectHeld ? 1 : 0;
-    let trigDown = Boolean(evState?.selectHeld);
-    let gripVal = evState?.squeezeHeld ? 1 : 0;
-    let gripDown = Boolean(evState?.squeezeHeld);
+    // Auto-expire stuck event holds if no gamepad exists (e.g., hand tracking lost mid-pinch)
+    if (evState) {
+      if (evState.selectHeld && nowMs - evState.selectSinceMs > EVENT_HOLD_SAFETY_MS) {
+        evState.selectHeld = false;
+      }
+      if (evState.squeezeHeld && nowMs - evState.squeezeSinceMs > EVENT_HOLD_SAFETY_MS) {
+        evState.squeezeHeld = false;
+      }
+    }
+
+    let trigVal = 0;
+    let trigDown = false;
+    let gripVal = 0;
+    let gripDown = false;
     let btnA = false;
     let btnB = false;
     let stickX = 0;
     let stickY = 0;
 
-    if (gp) {
-      const b0 = gp.buttons.length > 0 ? gp.buttons[0] : undefined; // Trigger
+    if (gp && gp.buttons.length > 0) {
+      const b0 = gp.buttons[0]; // Trigger
       const b1 = gp.buttons.length > 1 ? gp.buttons[1] : undefined; // Squeeze / Grip
       const b4 = gp.buttons.length > 4 ? gp.buttons[4] : undefined; // A (right) / X (left)
       const b5 = gp.buttons.length > 5 ? gp.buttons[5] : undefined; // B (right) / Y (left)
 
-      if (b0) {
-        trigVal = Math.max(trigVal, b0.value ?? 0);
-        if (b0.pressed || b0.value > 0.35) trigDown = true;
+      trigVal = b0 ? b0.value ?? 0 : 0;
+      trigDown = Boolean(b0 && (b0.pressed || trigVal > 0.35));
+      // Immediately clear stale event latch whenever live hardware says released!
+      if (!trigDown && trigVal < 0.2 && evState) {
+        evState.selectHeld = false;
       }
-      if (b1) {
-        gripVal = Math.max(gripVal, b1.value ?? 0);
-        if (b1.pressed || b1.value > 0.35) gripDown = true;
+
+      gripVal = b1 ? b1.value ?? 0 : 0;
+      gripDown = Boolean(b1 && (b1.pressed || gripVal > 0.35));
+      if (!gripDown && gripVal < 0.2 && evState) {
+        evState.squeezeHeld = false;
       }
+
       if (b4) btnA = Boolean(b4.pressed || b4.value > 0.5);
       if (b5) btnB = Boolean(b5.pressed || b5.value > 0.5);
 
@@ -1071,6 +1230,12 @@ export class LocomotionVR {
 
       stickX = Math.abs(rawX) > 0.15 ? rawX : 0;
       stickY = Math.abs(rawY) > 0.15 ? rawY : 0;
+    } else if (evState) {
+      // Pure hand-tracking fallback (no gamepad object)
+      trigDown = evState.selectHeld;
+      trigVal = trigDown ? 1 : 0;
+      gripDown = evState.squeezeHeld;
+      gripVal = gripDown ? 1 : 0;
     }
 
     out.trigger = trigVal;
@@ -1096,10 +1261,13 @@ export class LocomotionVR {
     }
   }
 
-  /** TRUE GORILLA-TAG PALM LOCOMOTION + HMD-relative left stick + 35° right-stick snap turn */
+  /**
+   * TRUE GORILLA-TAG STANDING PALM LOCOMOTION + HMD-relative left stick + 35° snap turn + A/X Jump!
+   */
   private updateVRLocomotion(dt: number, colliders: ColliderBox[]): void {
     const inp = this.inputState;
     const xrCam = this.renderer.xr.getCamera();
+    const headLocal = this._v5.copy(this.camera.position);
 
     // 1. Right thumbstick crisp 35° snap turn (pivoting smoothly around HMD XZ position!)
     const turnX = inp.rightHand.thumbstickX;
@@ -1113,7 +1281,6 @@ export class LocomotionVR {
 
       const headAfter = this._v2;
       xrCam.getWorldPosition(headAfter);
-      // Keep the player standing on the exact same world XZ spot when snap-turning
       this.playerRig.position.x += headBefore.x - headAfter.x;
       this.playerRig.position.z += headBefore.z - headAfter.z;
       this.playerRig.updateMatrixWorld(true);
@@ -1123,30 +1290,38 @@ export class LocomotionVR {
       this.snapTurnReady = true;
     }
 
-    // 2. Process both Gorilla-Tag palms
+    // 2. Process both standing-reach Gorilla-Tag palms (using EXACT same virtual palm as visual paws!)
     let anyGripClimbing = false;
     let totalPushX = 0;
     let totalPushY = 0;
     let totalPushZ = 0;
     let touchingCount = 0;
+    this.leftContactFloorY = null;
+    this.rightContactFloorY = null;
 
     const processPalm = (
       side: 'left' | 'right',
       ctrl: THREE.XRTargetRaySpace | null,
+      virtualLocalOut: THREE.Vector3,
       prevLocal: THREE.Vector3,
       hasPrev: boolean,
       wasTouching: boolean,
       pushVelAccum: THREE.Vector3,
       palmWorldOut: THREE.Vector3
-    ): { hasPrev: boolean; touching: boolean } => {
-      if (!ctrl) return { hasPrev: false, touching: false };
+    ): { hasPrev: boolean; touching: boolean; floorY: number | null } => {
+      if (!ctrl) return { hasPrev: false, touching: false, floorY: null };
 
-      const curLocal = ctrl.position;
-      ctrl.getWorldPosition(palmWorldOut);
+      // Compute extended standing Gorilla-Tag palm in rig-local space
+      this.computeVirtualVRPalmLocal(ctrl.position, headLocal, virtualLocalOut);
+
+      // Transform exact virtual palm to world space
+      palmWorldOut.copy(virtualLocalOut).applyMatrix4(this.playerRig.matrixWorld);
 
       const contact = this.checkSphereColliders(palmWorldOut, PALM_RADIUS, colliders);
 
       if (contact.hit && contact.box) {
+        const floorY = contact.normal.y > 0.55 ? contact.point.y : null;
+
         if (contact.box.tag === 'bounce' && this.bounceCooldown <= 0) {
           const power = contact.box.bouncePower ?? 18;
           this.velocity.y = Math.max(this.velocity.y, power);
@@ -1154,14 +1329,14 @@ export class LocomotionVR {
           this.bounceCooldown = 0.35;
           this.sound.playBouncePad();
           this.triggerHaptic('both', 1.0, 115);
-          prevLocal.copy(curLocal);
-          return { hasPrev: true, touching: false };
+          prevLocal.copy(virtualLocalOut);
+          return { hasPrev: true, touching: false, floorY };
         }
 
         if (!wasTouching) {
           if (this.slapSoundCooldown <= 0) {
-            const slapSpeed = hasPrev ? curLocal.distanceTo(prevLocal) / dt : 1.0;
-            this.sound.playPalmSlap(THREE.MathUtils.clamp(slapSpeed * 0.5, 0.4, 1.15));
+            const slapSpeed = hasPrev ? virtualLocalOut.distanceTo(prevLocal) / dt : 1.0;
+            this.sound.playPalmSlap(THREE.MathUtils.clamp(slapSpeed * 0.45, 0.4, 1.15));
             this.slapSoundCooldown = 0.08;
           }
           this.triggerHaptic(side, 0.72, 48);
@@ -1169,10 +1344,10 @@ export class LocomotionVR {
         }
 
         if (hasPrev) {
-          const deltaLocal = this._v1.copy(curLocal).sub(prevLocal);
+          const deltaLocal = this._v1.copy(virtualLocalOut).sub(prevLocal);
           const deltaWorld = deltaLocal.applyQuaternion(this.playerRig.quaternion);
 
-          const pushScale = contact.box.tag === 'climb' ? 1.36 : 1.26;
+          const pushScale = contact.box.tag === 'climb' ? 1.38 : 1.28;
           totalPushX -= deltaWorld.x * pushScale;
           totalPushY -= deltaWorld.y * pushScale;
           totalPushZ -= deltaWorld.z * pushScale;
@@ -1191,8 +1366,8 @@ export class LocomotionVR {
           anyGripClimbing = true;
         }
         touchingCount++;
-        prevLocal.copy(curLocal);
-        return { hasPrev: true, touching: true };
+        prevLocal.copy(virtualLocalOut);
+        return { hasPrev: true, touching: true, floorY };
       } else {
         if (wasTouching && pushVelAccum.lengthSq() > 1.0) {
           const boost = pushVelAccum.clone().multiplyScalar(1.18);
@@ -1207,14 +1382,15 @@ export class LocomotionVR {
           }
         }
         pushVelAccum.multiplyScalar(0.5);
-        prevLocal.copy(curLocal);
-        return { hasPrev: true, touching: false };
+        prevLocal.copy(virtualLocalOut);
+        return { hasPrev: true, touching: false, floorY: null };
       }
     };
 
     const leftRes = processPalm(
       'left',
       this.leftControllerGroup,
+      this.leftVirtualLocal,
       this.prevLeftLocal,
       this.hasPrevLeft,
       this.leftTouching,
@@ -1223,10 +1399,12 @@ export class LocomotionVR {
     );
     this.hasPrevLeft = leftRes.hasPrev;
     this.leftTouching = leftRes.touching;
+    this.leftContactFloorY = leftRes.floorY;
 
     const rightRes = processPalm(
       'right',
       this.rightControllerGroup,
+      this.rightVirtualLocal,
       this.prevRightLocal,
       this.hasPrevRight,
       this.rightTouching,
@@ -1235,6 +1413,7 @@ export class LocomotionVR {
     );
     this.hasPrevRight = rightRes.hasPrev;
     this.rightTouching = rightRes.touching;
+    this.rightContactFloorY = rightRes.floorY;
 
     if (touchingCount > 0) {
       const inv = 1 / touchingCount;
@@ -1248,7 +1427,7 @@ export class LocomotionVR {
       }
     }
 
-    // 3. Left thumbstick movement ALWAYS relative to HMD's real world look direction!
+    // 3. Left thumbstick smooth movement ALWAYS relative to HMD's live world look direction!
     if (Math.abs(inp.moveX) > 0.05 || Math.abs(inp.moveZ) > 0.05) {
       xrCam.getWorldDirection(this._forward);
       this._forward.y = 0;
@@ -1256,9 +1435,23 @@ export class LocomotionVR {
       this._forward.normalize();
       this._right.crossVectors(this._forward, this._up).normalize();
 
-      const walkSpeed = 6.6;
+      const walkSpeed = 7.2;
       this.playerRig.position.addScaledVector(this._forward, inp.moveZ * walkSpeed * dt);
       this.playerRig.position.addScaledVector(this._right, inp.moveX * walkSpeed * dt);
+    }
+
+    // 4. Rock-solid A / X Jump in VR (works seamlessly alongside Gorilla-Tag slap vaulting!)
+    if (this.grounded) {
+      this.coyoteTimer = 0.16;
+    } else {
+      this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+    }
+    if (inp.jumpJustPressed && (this.coyoteTimer > 0 || anyGripClimbing)) {
+      this.velocity.y = 10.0;
+      this.grounded = false;
+      this.coyoteTimer = 0;
+      this.sound.playPalmSlap(0.65);
+      this.triggerHaptic('both', 0.45, 45);
     }
 
     if (!anyGripClimbing) {
@@ -1540,9 +1733,9 @@ export class LocomotionVR {
 
   /**
    * Positions the cartoonish Monk Plush hands/arms:
-   * - In VR: renders ONLY clean Gorilla-Tag forearms + stitched paws anchored strictly to the
-   *   tracked controllers (ZERO torso, ZERO collar/sash ring, ZERO floating shoulder spheres
-   *   behind the player when looking 360°!).
+   * - In VR: renders ONLY clean Gorilla-Tag forearms + stitched paws at the EXACT standing-reach
+   *   virtual palm position used by physics (ZERO torso, ZERO collar/sash ring, ZERO floating
+   *   shoulder spheres behind the player when looking 360°!).
    * - On Desktop: full stylized first-person Monk Plush arms.
    */
   private updatePlushArms(_dt: number): void {
@@ -1557,21 +1750,43 @@ export class LocomotionVR {
       this.rightArmRig.root.visible = hasRight;
 
       if (hasLeft && this.leftControllerGroup) {
-        this.lastLeftArmOffset.copy(this.leftControllerGroup.position).sub(headLocal);
-        this.poseVRForearmOnly(
-          this.leftArmRig,
-          this.leftControllerGroup.position,
-          this.leftControllerGroup.quaternion
-        );
+        // Use exact virtual Gorilla-Tag palm position (recomputed if in vehicle mode)
+        const vPos =
+          this.vehicleMode === 'none'
+            ? this.leftVirtualLocal
+            : this.computeVirtualVRPalmLocal(
+                this.leftControllerGroup.position,
+                headLocal,
+                this.leftVirtualLocal
+              );
+        const visualPos = this._v5.copy(vPos);
+        // Prevent visual paw from sinking underground when resting on floor
+        if (this.leftContactFloorY !== null) {
+          const minLocalY = this.leftContactFloorY - this.playerRig.position.y + 0.04;
+          if (visualPos.y < minLocalY) visualPos.y = minLocalY;
+        }
+        this.lastLeftArmOffset.copy(visualPos).sub(headLocal);
+        this.poseVRForearmOnly(this.leftArmRig, visualPos, this.leftControllerGroup.quaternion);
+        this.leftArmRig.handGroup.getWorldPosition(this.leftPalmWorld);
       }
 
       if (hasRight && this.rightControllerGroup) {
-        this.lastRightArmOffset.copy(this.rightControllerGroup.position).sub(headLocal);
-        this.poseVRForearmOnly(
-          this.rightArmRig,
-          this.rightControllerGroup.position,
-          this.rightControllerGroup.quaternion
-        );
+        const vPos =
+          this.vehicleMode === 'none'
+            ? this.rightVirtualLocal
+            : this.computeVirtualVRPalmLocal(
+                this.rightControllerGroup.position,
+                headLocal,
+                this.rightVirtualLocal
+              );
+        const visualPos = this._v5.copy(vPos);
+        if (this.rightContactFloorY !== null) {
+          const minLocalY = this.rightContactFloorY - this.playerRig.position.y + 0.04;
+          if (visualPos.y < minLocalY) visualPos.y = minLocalY;
+        }
+        this.lastRightArmOffset.copy(visualPos).sub(headLocal);
+        this.poseVRForearmOnly(this.rightArmRig, visualPos, this.rightControllerGroup.quaternion);
+        this.rightArmRig.handGroup.getWorldPosition(this.rightPalmWorld);
       }
       return;
     }
@@ -1627,7 +1842,9 @@ export class LocomotionVR {
 
     const leftHandQuat = pitchQuat
       .clone()
-      .multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.15 - slapBoost * 0.7, 0.2, 0.1)));
+      .multiply(
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(0.15 - slapBoost * 0.7, 0.2, 0.1))
+      );
     const rightHandQuat = pitchQuat
       .clone()
       .multiply(
@@ -1644,7 +1861,7 @@ export class LocomotionVR {
   }
 
   /**
-   * VR-only clean forearm + stitched paw anchored strictly to the controller's wrist space:
+   * VR-only clean forearm + stitched paw anchored strictly to the virtual Gorilla-Tag palm:
    * hides upper arm & elbow sphere so ZERO stray spheres or tubes ever clip behind the HMD!
    */
   private poseVRForearmOnly(
@@ -1659,9 +1876,8 @@ export class LocomotionVR {
     arm.handGroup.position.copy(handPos);
     arm.handGroup.quaternion.copy(handQuat);
 
-    // Sleek 32cm plush forearm extending straight back along the controller's local +Z axis
     const backDir = this._v2.set(0, -0.02, 1).applyQuaternion(handQuat).normalize();
-    const forearmEnd = this._v3.copy(handPos).addScaledVector(backDir, 0.32);
+    const forearmEnd = this._v3.copy(handPos).addScaledVector(backDir, 0.34);
     const wristStart = this._v4.copy(handPos).addScaledVector(backDir, 0.05);
     this.alignCylinderBetween(arm.forearmSegment, forearmEnd, wristStart);
   }

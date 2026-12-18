@@ -37,6 +37,15 @@ export interface CrystalNode {
   phase: number;
 }
 
+export interface PhysicalArcadeButton {
+  id: string;
+  capMesh: THREE.Mesh;
+  baseY: number;
+  pressAnim: number;
+  worldPos: THREE.Vector3;
+  damageTarget: DamageTarget;
+}
+
 export interface TargetDummyState {
   id: string;
   pivot: THREE.Group;
@@ -570,6 +579,8 @@ export class MountainHub {
   private safeZoneRingMesh?: THREE.Mesh;
 
   private onTutorialTargetHit?: (hitCount: number, pos: THREE.Vector3) => void;
+  private onPhysicalPadHit?: (padId: string, pos: THREE.Vector3) => void;
+  public readonly physicalButtons: PhysicalArcadeButton[] = [];
 
   // Shared materials for lean Quest 3 draw calls
   private readonly woodMat = new THREE.MeshLambertMaterial({
@@ -628,6 +639,17 @@ export class MountainHub {
     this.onHoopScore = cb;
   }
 
+  public setOnPhysicalPadHit(
+    cb: (padId: string, pos: THREE.Vector3) => void
+  ): void {
+    this.onPhysicalPadHit = cb;
+  }
+
+  public pressButton(padId: string): void {
+    const btn = this.physicalButtons.find((b) => b.id === padId);
+    if (btn) btn.pressAnim = 0.26;
+  }
+
   public setMirrorPose(pose: MirrorPose | null): void {
     this.mirrorPose = pose;
   }
@@ -663,6 +685,7 @@ export class MountainHub {
   public getDamageTargets(): DamageTarget[] {
     return [
       ...this.targetDummies.map((d) => d.damageTarget),
+      ...this.physicalButtons.map((b) => b.damageTarget),
       this.beachBallDamageTarget
     ];
   }
@@ -1057,7 +1080,7 @@ export class MountainHub {
     const hoopSign = new THREE.Mesh(
       new THREE.BoxGeometry(3.6, 0.95, 0.15),
       new THREE.MeshBasicMaterial({
-        map: makeSignTexture('CRYSTAL HOOP', 'SCORE BEACH BALL = +25!', {
+        map: makeSignTexture('HOOP SHOT!', '+25 💎', {
           bg: '#004d66',
           border: '#ffd54f',
           titleColor: '#ffd54f',
@@ -1166,7 +1189,7 @@ export class MountainHub {
     const sign = new THREE.Mesh(
       new THREE.BoxGeometry(4.4, 1.2, 0.18),
       new THREE.MeshBasicMaterial({
-        map: makeSignTexture('SLAP-LAUNCH CANNON', 'BLAST TO PINEPEAK SLOPES!', {
+        map: makeSignTexture('LAUNCH CANNON!', 'BLAST OFF!', {
           bg: '#880e4f',
           border: '#ffd54f',
           titleColor: '#ffd54f',
@@ -1406,7 +1429,7 @@ export class MountainHub {
 
     const tex = makeSignTexture(
       'MONK PLUSH VR',
-      'INSPIRED BY NOLAN  •  SAFE ZONE PEAK',
+      'BY NOLAN',
       {
         bg: '#5e3518',
         border: '#ffd54f',
@@ -1464,8 +1487,8 @@ export class MountainHub {
     }
 
     const rampSignTex = makeSignTexture(
-      'PUSH GROUND WITH PALMS!',
-      'SLAP & CLIMB TO COLLECT CRYSTALS',
+      'SLAP GROUND!',
+      'MOVE & CLIMB',
       {
         bg: '#1c4d5c',
         border: '#00e5ff',
@@ -1554,8 +1577,8 @@ export class MountainHub {
     binGroup.add(this.sellBinCrystal);
 
     const sellSignTex = makeSignTexture(
-      'CRYSTAL SELL BIN',
-      'GRAB / PRESS E FOR BONUS CRYSTALS!',
+      'SELL CRYSTALS',
+      'BONUS 💎',
       {
         bg: '#4a2b0f',
         border: '#ffd54f',
@@ -1603,8 +1626,8 @@ export class MountainHub {
     galleryGroup.add(counter);
 
     const gallerySignTex = makeSignTexture(
-      'SHOOTING GALLERY',
-      'POP ALL 3 PLUSH TARGETS!',
+      'SHOOT TARGETS!',
+      'POP ALL 3',
       {
         bg: '#7b1f1f',
         border: '#ffeb3b',
@@ -1747,8 +1770,8 @@ export class MountainHub {
     }
 
     const shopSignTex = makeSignTexture(
-      'MONK PLUSH GEAR SHOP',
-      'SHELLS • GRENADES • SMOKES • SKINS',
+      'GEAR SHOP',
+      'SLAP OR SHOOT BUTTONS!',
       {
         bg: '#4d260b',
         border: '#ffd54f',
@@ -1829,7 +1852,102 @@ export class MountainHub {
     shopGroup.add(interactRing);
 
     shopGroup.updateMatrixWorld(true);
-    const interactPos = new THREE.Vector3(0, 1.2, 3.15).applyMatrix4(
+
+    // 5 BIG, COLORFUL PHYSICAL 3D ARCADE BUTTONS right on the shop counter front!
+    // Nolan can SLAP with palms, SHOOT with his gun, OR GRIP to buy INSTANTLY (zero VR popups!)
+    const shopButtons: {
+      id: string;
+      title: string;
+      price: string;
+      cost: number;
+      action: 'ammo' | 'grenade' | 'smoke' | 'scout' | 'heal';
+      color: number;
+      borderHex: string;
+    }[] = [
+      { id: 'shop_btn_ammo', title: '🔫 AMMO', price: '10💎', cost: 10, action: 'ammo', color: 0xffc107, borderHex: '#ffea00' },
+      { id: 'shop_btn_grenade', title: '💣 GRENADE', price: '15💎', cost: 15, action: 'grenade', color: 0x76ff03, borderHex: '#b2ff59' },
+      { id: 'shop_btn_smoke', title: '💨 SMOKE', price: '15💎', cost: 15, action: 'smoke', color: 0x00e5ff, borderHex: '#80f0ff' },
+      { id: 'shop_btn_scout', title: '🦴 SCOUT BONE', price: '15💎', cost: 15, action: 'scout', color: 0xff9100, borderHex: '#ffd180' },
+      { id: 'shop_btn_heal', title: '❤️ HEAL', price: '15💎', cost: 15, action: 'heal', color: 0xff4081, borderHex: '#ff80ab' }
+    ];
+
+    shopButtons.forEach((cfg, idx) => {
+      const bx = -2.5 + idx * 1.25;
+      const bz = 2.05;
+
+      const ped = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.46, 0.54, 1.05, 10),
+        this.darkWoodMat
+      );
+      ped.position.set(bx, 0.52, bz);
+      shopGroup.add(ped);
+
+      const capMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.42, 0.44, 0.28, 12),
+        new THREE.MeshLambertMaterial({
+          color: cfg.color,
+          emissive: cfg.color,
+          emissiveIntensity: 0.45
+        })
+      );
+      capMesh.position.set(bx, 1.16, bz);
+      shopGroup.add(capMesh);
+
+      const miniSign = new THREE.Mesh(
+        new THREE.BoxGeometry(1.12, 0.62, 0.08),
+        new THREE.MeshBasicMaterial({
+          map: makeSignTexture(cfg.title, cfg.price, {
+            bg: '#231438',
+            border: cfg.borderHex,
+            titleColor: '#ffffff',
+            subtitleColor: '#ffd54f',
+            width: 512,
+            height: 280
+          })
+        })
+      );
+      miniSign.position.set(bx, 1.78, bz - 0.12);
+      shopGroup.add(miniSign);
+
+      const worldPos = new THREE.Vector3(bx, 1.25, bz).applyMatrix4(
+        shopGroup.matrixWorld
+      );
+
+      const dmgTarget: DamageTarget = {
+        id: cfg.id,
+        kind: 'target_dummy',
+        team: 'neutral',
+        position: worldPos,
+        radius: 0.65,
+        hp: 9999,
+        maxHp: 9999,
+        alive: true,
+        onHit: (_dmg, hitPos) => {
+          this.pressButton(cfg.id);
+          this.onPhysicalPadHit?.(cfg.id, hitPos);
+        }
+      };
+
+      this.physicalButtons.push({
+        id: cfg.id,
+        capMesh,
+        baseY: 1.16,
+        pressAnim: 0,
+        worldPos,
+        damageTarget: dmgTarget
+      });
+
+      this.interactables.push({
+        id: cfg.id,
+        kind: 'shop',
+        position: worldPos,
+        radius: 1.45,
+        label: `${cfg.title} (${cfg.price})`,
+        payload: { shopAction: cfg.action, cost: cfg.cost, instantBuy: true }
+      });
+    });
+
+    const interactPos = new THREE.Vector3(0, 1.2, 3.35).applyMatrix4(
       shopGroup.matrixWorld
     );
 
@@ -1840,8 +1958,8 @@ export class MountainHub {
       id: 'hub_shop',
       kind: 'shop',
       position: interactPos,
-      radius: 3.6,
-      label: 'Open Monk Plush Shop (Press E / Grip)'
+      radius: 2.2,
+      label: 'GEAR SHOP'
     });
   }
 
@@ -1899,14 +2017,26 @@ export class MountainHub {
     upgGroup.add(badgeHolder);
     this.upgradeRunes.push(badgeHolder);
 
+    // GIANT GLOWING GREEN 3D "⚡ UPGRADE" ARCADE BUTTON right atop the forge!
+    const upgBtnCap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.95, 1.05, 0.42, 16),
+      new THREE.MeshLambertMaterial({
+        color: 0x00e676,
+        emissive: 0x00c853,
+        emissiveIntensity: 0.65
+      })
+    );
+    upgBtnCap.position.y = 2.18;
+    upgGroup.add(upgBtnCap);
+
     const upgSignTex = makeSignTexture(
-      'UPGRADE STATION',
-      'GET 3 COPIES • SCORE A KILL OR DROP TIER!',
+      '⚡ UPGRADE',
+      'SLAP OR SHOOT!',
       {
-        bg: '#311b92',
-        border: '#ffd54f',
-        titleColor: '#ffd54f',
-        subtitleColor: '#80f0ff'
+        bg: '#1b5e20',
+        border: '#00ff88',
+        titleColor: '#ffea00',
+        subtitleColor: '#ffffff'
       }
     );
     const upgSign = new THREE.Mesh(
@@ -1916,15 +2046,40 @@ export class MountainHub {
     upgSign.position.set(0, 4.15, -0.6);
     upgGroup.add(upgSign);
 
+    upgGroup.updateMatrixWorld(true);
+    const upgBtnWorldPos = new THREE.Vector3(0, 2.2, 0).applyMatrix4(upgGroup.matrixWorld);
+    this.physicalButtons.push({
+      id: 'hub_upgrade_station',
+      capMesh: upgBtnCap,
+      baseY: 2.18,
+      pressAnim: 0,
+      worldPos: upgBtnWorldPos,
+      damageTarget: {
+        id: 'hub_upgrade_station',
+        kind: 'target_dummy',
+        team: 'neutral',
+        position: upgBtnWorldPos,
+        radius: 1.25,
+        hp: 9999,
+        maxHp: 9999,
+        alive: true,
+        onHit: (_dmg, hitPos) => {
+          this.pressButton('hub_upgrade_station');
+          this.onPhysicalPadHit?.('hub_upgrade_station', hitPos);
+        }
+      }
+    });
+
     this.colliders.push(
       createBoxFromCenterSize(-11.2, 1.1, -10.8, 3.2, 2.2, 3.2, 'wall', undefined, 'hub_upgrade_station')
     );
     this.interactables.push({
       id: 'hub_upgrade_station',
       kind: 'upgrade',
-      position: new THREE.Vector3(-11.2, 1.5, -10.8),
+      position: new THREE.Vector3(-11.2, 1.8, -10.8),
       radius: 3.8,
-      label: 'Weapon Upgrade Station (3-Copy Forge)'
+      label: '⚡ UPGRADE GUN!',
+      payload: { instantUpgrade: true }
     });
   }
 
@@ -1958,8 +2113,8 @@ export class MountainHub {
     mirrorGroup.add(step);
 
     const mirrorSignTex = makeSignTexture(
-      'MONK PLUSH MIRROR',
-      'LIVE REFLECTION! NO LEGS, ALL ARMS!',
+      'MIRROR',
+      'SWAP SKINS!',
       {
         bg: '#01579b',
         border: '#ffd54f',
@@ -2028,8 +2183,8 @@ export class MountainHub {
     }
 
     const advSignTex = makeSignTexture(
-      'CRYSTAL MOUNTAIN ADVENTURE',
-      'WALK OUT TRAIL • LEVELS 1 TO 100 • 3 CHECKPOINTS',
+      'ADVENTURE',
+      'LEVELS 1–100',
       {
         bg: '#004d40',
         border: '#00e5ff',
@@ -2098,8 +2253,8 @@ export class MountainHub {
     skyGroup.add(this.miniBiplane);
 
     const skySignTex = makeSignTexture(
-      'RED VS BLUE: RUNWAY SKY WAR',
-      'FLY PLANES • SIT IN GATLING GUNS • STEAL WEAPONS!',
+      'RED VS BLUE',
+      'PLANES & GATLING!',
       {
         bg: '#1a237e',
         border: '#ff5252',
@@ -2164,8 +2319,8 @@ export class MountainHub {
     this.portalVortices.push(zombVortex);
 
     const zombSignTex = makeSignTexture(
-      'CRYSTAL VOLCANO ZOMBIES',
-      'LAVA ARENA • TNT BARRELS • PLUSH-ZOMBIE WAVES!',
+      'VOLCANO ZOMBIES',
+      'SURVIVAL ARENA!',
       {
         bg: '#1b3b1a',
         border: '#76ff03',
@@ -2309,7 +2464,7 @@ export class MountainHub {
     const hcSign = new THREE.Mesh(
       new THREE.BoxGeometry(3.4, 1.15, 0.16),
       new THREE.MeshBasicMaterial({
-        map: makeSignTexture('NO CHECKPOINTS', 'TOGGLE RUTHLESS MODE', {
+        map: makeSignTexture('NO CHECKPOINTS', 'HARDCORE', {
           bg: '#4a0d16',
           border: '#ff5252',
           titleColor: '#ff8a80',
@@ -2351,8 +2506,8 @@ export class MountainHub {
       new THREE.BoxGeometry(3.5, 1.15, 0.16),
       new THREE.MeshBasicMaterial({
         map: makeSignTexture(
-          'PRACTICE / UNLOCK BOSS',
-          'PREVIEW LEVEL 100 TITAN ANYTIME!',
+          'BOSS PRACTICE',
+          'JUMP IN!',
           {
             bg: '#311b92',
             border: '#ffd54f',
@@ -2781,10 +2936,8 @@ export class MountainHub {
       const mat = this.bossCounterMesh.material as THREE.MeshBasicMaterial;
       mat.map?.dispose();
       mat.map = makeSignTexture(
-        unlocked ? 'LEVEL 100 BOSS PORTAL OPEN!' : 'SECRET BOSS PORTAL',
-        unlocked
-          ? 'STEP IN TO FACE THE CRYSTAL TITAN!'
-          : `LOCKED • REACH LEVEL 100 (LV ${playerState.level}/100)`,
+        unlocked ? 'BOSS OPEN!' : 'BOSS PORTAL',
+        unlocked ? 'JUMP IN!' : `LV ${playerState.level} / 100`,
         {
           bg: unlocked ? '#4a148c' : '#260b42',
           border: unlocked ? '#00e5ff' : '#ffd54f',
@@ -2811,7 +2964,19 @@ export class MountainHub {
       mat.opacity = 0.58 + Math.sin(time * 2.5) * 0.16;
     }
 
-    // 14. Shooting gallery pop-up target dummies
+    // 14. Shooting gallery pop-up target dummies & Physical Arcade Button spring animations
+    for (const btn of this.physicalButtons) {
+      if (btn.pressAnim > 0) {
+        btn.pressAnim = Math.max(0, btn.pressAnim - dt);
+        const p = Math.sin((btn.pressAnim / 0.26) * Math.PI);
+        btn.capMesh.position.y = btn.baseY - p * 0.16;
+        btn.capMesh.scale.set(1 + p * 0.12, 1 - p * 0.25, 1 + p * 0.12);
+      } else {
+        btn.capMesh.position.y = btn.baseY;
+        btn.capMesh.scale.set(1, 1, 1);
+      }
+    }
+
     for (const d of this.targetDummies) {
       if (d.flipped) {
         d.resetTimer -= dt;

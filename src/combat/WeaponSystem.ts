@@ -35,8 +35,18 @@ export interface ComboState {
   label: string;
 }
 
+export interface AmmoStatus {
+  isInfinite: boolean;
+  ammoInMag: number;
+  magSize: number;
+  shells: number;
+  isReloading: boolean;
+  reloadTimer: number;
+}
+
 export interface WeaponSystemCallbacks {
   onFire?: (weaponId: WeaponId, pos: THREE.Vector3) => void;
+  onReload?: (weaponId: WeaponId) => void;
   onUpgrade?: (newWeapon: WeaponDef, copies: number) => void;
   onDowngrade?: (fallbackWeapon: WeaponDef) => void;
   onCopyLost?: (remainingCopies: number, weapon: WeaponDef) => void;
@@ -567,6 +577,7 @@ export class WeaponSystem {
   private projectiles: PooledProjectile[] = [];
   private projCursor = 0;
   private fireCooldown = 0;
+  private reloadTimer = 0;
 
   // Hand viewmodel attachment state
   private attachedParent: THREE.Object3D | null = null;
@@ -672,6 +683,30 @@ export class WeaponSystem {
     };
   }
 
+  public getAmmoStatus(playerState: PlayerState): AmmoStatus {
+    const def = WEAPON_DEFS[playerState.activeWeapon];
+    const isInfinite = playerState.activeWeapon === 'acorn_pistol' || def.ammoCost === 0;
+    const shells = Number.isFinite(playerState.shells)
+      ? Math.max(0, Math.floor(playerState.shells))
+      : 0;
+    const ammoInMag = Number.isFinite(playerState.ammoInMag)
+      ? Math.max(0, Math.min(def.magSize, Math.floor(playerState.ammoInMag!)))
+      : def.magSize;
+    return {
+      isInfinite,
+      ammoInMag,
+      magSize: def.magSize,
+      shells,
+      isReloading: this.reloadTimer > 0,
+      reloadTimer: this.reloadTimer
+    };
+  }
+
+  public forceResetCooldowns(): void {
+    this.fireCooldown = 0;
+    this.reloadTimer = 0;
+  }
+
   public setLaserSightEnabled(enabled: boolean): void {
     this.laserSightEnabled = enabled;
     if (this.handWeaponGroup) {
@@ -731,13 +766,13 @@ export class WeaponSystem {
     const hasCrystals = playerState.crystals >= crystalCost;
     const canUpgrade = hasKills && hasCrystals;
 
-    let reason = `Ready! Upgrade to ${nextDef.name} (3 Copies!)`;
+    let reason = `UPGRADE READY!`;
     if (!hasKills && !hasCrystals) {
-      reason = `Need ${nextDef.killsRequired} kills & ${crystalCost} crystals`;
+      reason = `NEED ${nextDef.killsRequired - currentKills} KILLS & ${crystalCost - playerState.crystals} 💎`;
     } else if (!hasKills) {
-      reason = `Need ${nextDef.killsRequired - currentKills} more kills!`;
+      reason = `NEED ${nextDef.killsRequired - currentKills} MORE KILLS!`;
     } else if (!hasCrystals) {
-      reason = `Need ${crystalCost - playerState.crystals} more crystals!`;
+      reason = `NEED ${crystalCost - playerState.crystals} MORE 💎!`;
     }
 
     return {
@@ -777,9 +812,11 @@ export class WeaponSystem {
     playerState.upgradedGunCopies = 3;
     playerState.killsWithCurrentCopy = 0;
     playerState.ammoInMag = status.nextWeapon.magSize;
-    playerState.shells += 40;
+    playerState.shells = Math.min(200, Math.max(0, Math.floor(playerState.shells || 0)) + 40);
+    this.reloadTimer = 0;
+    this.fireCooldown = 0;
 
-    const msg = `UPGRADED TO ${status.nextWeapon.name.toUpperCase()}! (3 COPIES — SCORE A KILL!)`;
+    const msg = `UPGRADE x3: ${status.nextWeapon.name.toUpperCase()}!`;
     this.callbacks.onUpgrade?.(status.nextWeapon, 3);
     this.callbacks.onNotify?.(msg, 'good');
 
@@ -857,6 +894,8 @@ export class WeaponSystem {
     if (playerState.activeWeapon === weaponId) return true;
     playerState.activeWeapon = weaponId;
     playerState.ammoInMag = WEAPON_DEFS[weaponId].magSize;
+    this.reloadTimer = 0;
+    this.fireCooldown = 0;
     return true;
   }
 
@@ -986,20 +1025,22 @@ export class WeaponSystem {
         }
       }
     } else if (reason === 'ammo') {
+      playerState.shells = Number.isFinite(playerState.shells)
+        ? Math.max(0, Math.floor(playerState.shells))
+        : 0;
       if (def.ammoCost > 0 && playerState.shells <= 0) {
         // NEVER leave Nolan stuck unable to shoot! Immediately switch to unlimited Acorn Pop Pistol!
         const pistolDef = WEAPON_DEFS.acorn_pistol;
         playerState.activeWeapon = 'acorn_pistol';
         playerState.ammoInMag = pistolDef.magSize;
+        this.reloadTimer = 0;
+        this.fireCooldown = 0;
         this.callbacks.onAutoFallback?.(pistolDef);
-        this.callbacks.onNotify?.(
-          'OUT OF SHELLS! Switched to Acorn Pistol (Unlimited Ammo!)',
-          'info'
-        );
+        this.callbacks.onNotify?.('OUT OF AMMO → PISTOL (∞)!', 'info');
         if (worldPos) {
           this.vfx.spawnPopup(
             worldPos.clone().add(new THREE.Vector3(0, 1.5, 0)),
-            'OUT OF SHELLS -> ACORN PISTOL!',
+            'ACORN PISTOL (∞)!',
             '#ffeb3b',
             1.0
           );
@@ -1009,6 +1050,8 @@ export class WeaponSystem {
       const reloadCost = Math.min(playerState.shells, Math.max(1, Math.ceil(def.magSize * 0.25)));
       playerState.shells = Math.max(0, playerState.shells - reloadCost);
       playerState.ammoInMag = def.magSize;
+      this.reloadTimer = 0.35;
+      this.callbacks.onReload?.(def.id);
     }
   }
 
@@ -1024,17 +1067,26 @@ export class WeaponSystem {
    * glowing tracer bolts, recoil/slide/pump animation, and red-hot Gatling barrel heat!
    */
   public firePlayerWeapon(aim: AimRay, playerState: PlayerState): boolean {
-    if (!Number.isFinite(this.fireCooldown)) {
+    if (!Number.isFinite(this.fireCooldown) || this.fireCooldown > 1.5) {
       this.fireCooldown = 0;
     }
-    if (this.fireCooldown > 0) return false;
+    if (!Number.isFinite(this.reloadTimer) || this.reloadTimer > 0.5) {
+      this.reloadTimer = 0;
+    }
+    if (this.fireCooldown > 0 || this.reloadTimer > 0) return false;
 
-    const def = WEAPON_DEFS[playerState.activeWeapon];
+    // Sanitize shells & ammoInMag strictly so HUD can never show corrupted/NaN numbers
+    playerState.shells = Number.isFinite(playerState.shells)
+      ? Math.max(0, Math.floor(playerState.shells))
+      : 0;
+
+    const def = WEAPON_DEFS[playerState.activeWeapon] ?? WEAPON_DEFS.acorn_pistol;
     if (playerState.ammoInMag === undefined || !Number.isFinite(playerState.ammoInMag)) {
       playerState.ammoInMag = def.magSize;
     }
+    playerState.ammoInMag = Math.max(0, Math.min(def.magSize, Math.floor(playerState.ammoInMag)));
 
-    // Starter Acorn Pop Pistol NEVER runs out of ammo and auto-reloads seamlessly!
+    // Starter Acorn Pop Pistol ALWAYS has unlimited ammo (∞) and NEVER locks out!
     if (playerState.activeWeapon === 'acorn_pistol') {
       if (playerState.ammoInMag <= 0) {
         playerState.ammoInMag = def.magSize;
@@ -1045,10 +1097,14 @@ export class WeaponSystem {
       if ((playerState.ammoInMag ?? 0) <= 0) {
         playerState.ammoInMag = postDef.magSize;
       }
+      // If we just auto-switched to Acorn Pistol (∞), immediately fire on THIS frame!
+      const postWeapon = playerState.activeWeapon as WeaponId;
+      if (postWeapon !== 'acorn_pistol' && this.reloadTimer > 0) {
+        return false;
+      }
     }
 
     const activeDef = WEAPON_DEFS[playerState.activeWeapon];
-    // Extra snappy starter pistol feel (5.5 shots/s) so Quest 3 trigger pops feel super responsive!
     const effectiveFireRate =
       activeDef.id === 'acorn_pistol' ? Math.max(5.5, activeDef.fireRate) : activeDef.fireRate;
     const effectiveDamage =
@@ -1056,6 +1112,9 @@ export class WeaponSystem {
 
     this.fireCooldown = 1 / effectiveFireRate;
     playerState.ammoInMag = Math.max(0, (playerState.ammoInMag ?? activeDef.magSize) - 1);
+    if (activeDef.ammoCost > 0 && playerState.shells > 0) {
+      playerState.shells = Math.max(0, playerState.shells - 1);
+    }
 
     // Visual recoil + Gatling barrel spin & red-hot barrel heat!
     this.recoilAmount = Math.min(
@@ -1483,8 +1542,24 @@ export class WeaponSystem {
     const clampedDt = Math.min(dt, 0.05);
     this.animTime += clampedDt;
 
+    // Strict NaN & ceiling guards so shooting can NEVER get permanently stuck!
+    if (!Number.isFinite(this.fireCooldown) || this.fireCooldown > 1.5) {
+      this.fireCooldown = 0;
+    }
     if (this.fireCooldown > 0) {
       this.fireCooldown = Math.max(0, this.fireCooldown - clampedDt);
+    }
+    if (!Number.isFinite(this.reloadTimer) || this.reloadTimer > 0.5) {
+      this.reloadTimer = 0;
+    }
+    if (this.reloadTimer > 0) {
+      this.reloadTimer = Math.max(0, this.reloadTimer - clampedDt);
+      if (this.reloadTimer === 0 && playerState) {
+        const activeDef = WEAPON_DEFS[playerState.activeWeapon] ?? WEAPON_DEFS.acorn_pistol;
+        if ((playerState.ammoInMag ?? 0) <= 0) {
+          playerState.ammoInMag = activeDef.magSize;
+        }
+      }
     }
 
     // Decay Combo Streak timer

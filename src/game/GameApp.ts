@@ -81,6 +81,23 @@ export interface MonkPlushDebugAPI {
   petBuddy: (isSuperBone?: boolean) => boolean;
   damageBuddy: (amount: number) => BuddySnapshot;
   focusBuddy: () => void;
+  simulateVRStandingPalmReach: (
+    standingEyeHeight?: number,
+    rawHandY?: number
+  ) => ReturnType<LocomotionVR['simulateVRStandingPalmReach']>;
+  getGateStates: () => {
+    world: ReturnType<WorldBuilder['getGateStates']>;
+    combat: ReturnType<EnemyManager['getZoneGateStatus']>;
+  };
+  killZoneZombies: (zone: 1 | 2 | 3) => number;
+  triggerShopPad: (padId: string) => { ok: boolean; message: string };
+  getInputHealth: () => ReturnType<LocomotionVR['getInputHealth']> & {
+    shopOpen: boolean;
+    menuVisible: boolean;
+    ammo: ReturnType<WeaponSystem['getAmmoStatus']>;
+    canFire: boolean;
+  };
+  walkTo: (x: number, y: number, z: number, yaw?: number) => void;
 }
 
 declare global {
@@ -134,6 +151,8 @@ export class GameApp {
   private supplyPadCooldown = 0;
   private summitAnnounced = false;
   private buddyEnemyHitCooldown = 0;
+  private physicalPadCooldown = 0;
+  private shopOpenOrigin = new THREE.Vector3();
 
   private readonly tmpVec = new THREE.Vector3();
 
@@ -268,11 +287,14 @@ export class GameApp {
         this.syncWeaponMesh();
         this.suppressNotifyUntil = performance.now() + 250;
         this.announce(
-          'OUT OF SHELLS — ACORN PISTOL READY!',
-          `Switched to ${pistolDef.name} (Unlimited Ammo!)`,
+          'OUT OF AMMO → PISTOL (∞)!',
+          `${pistolDef.name} Ready!`,
           '#7ef9ff',
-          2.6
+          2.2
         );
+      },
+      onReload: () => {
+        this.sound.playButtonClick();
       },
       onLootPickup: (_kind, label, weaponId) => {
         this.sound.playCrystalPickup(2);
@@ -346,12 +368,22 @@ export class GameApp {
             this.saveData.bestWave = wave;
           }
           this.persistSaveData();
-          this.announce(
-            `WAVE ${wave} CLEARED!`,
-            'Get ready for the next Plush-Zombie wave!',
-            '#76ff03',
-            3.0
-          );
+          this.announce(`WAVE ${wave} CLEARED!`, '', '#76ff03', 2.4);
+        },
+        onZoneCleared: (zone) => {
+          this.sound.playVictoryFanfare();
+          this.syncZoneGates();
+          const p = this.locomotion.getPlayerColliderPos();
+          this.vfx.spawnFireworks(p.clone().add(new THREE.Vector3(0, 6, -6)), 4);
+          this.persistSaveData();
+          if (zone === 1) {
+            this.announce('GATE 1 OPEN!', '+40 AMMO!', '#00e676', 2.6);
+          } else if (zone === 2) {
+            this.announce('GATE 2 OPEN!', 'HALFWAY!', '#ffeb3b', 2.6);
+          } else {
+            this.playerState.bossUnlocked = true;
+            this.announce('BOSS PORTAL OPEN!', 'JUMP IN!', '#ea80fc', 3.0);
+          }
         },
         onNotify: (msg, tone) => this.notifyTone(msg, tone)
       }
@@ -392,32 +424,26 @@ export class GameApp {
       onNotify: (msg, tone) => this.notifyTone(msg, tone)
     });
 
-    // 4b. Three-Legged Boxer Dog Sidekick (Buddy!)
+    // 4b. Three-Legged Boxer Dog Sidekick (Scout!)
     this.buddy = new BoxerBuddy(this.scene, this.vfx, {
       onBark: () => this.sound.playDogBark(),
       onHappyBark: () => this.sound.playDogHappyBark(),
       onWhimper: () => this.sound.playDogWhimper(),
       onNeedsHelp: (st) => {
         this.announce(
-          st === 'dizzy'
-            ? '🐾 YOUR BOXER BUDDY IS DIZZY!'
-            : '🐾 YOUR BOXER BUDDY NEEDS HELP!',
-          'Pet him in VR or press [F] to heal & unleash Super Good Boy Mode!',
+          st === 'dizzy' ? '🐾 SCOUT IS DIZZY!' : '❤️ PET SCOUT!',
+          'Pet Scout [F] to Heal!',
           '#ff5252',
-          3.4
+          2.6
         );
       },
       onPetted: (playerHealed, isSuperBone) => {
         this.locomotion.triggerHaptic('both', 0.6, 120);
         this.announce(
-          isSuperBone
-            ? '🦴 SUPER-BONE FEAST! (20s SUPER GOOD BOY!)'
-            : '❤️ GOOD BOY! SUPER GOOD BOY MODE!',
-          playerHealed
-            ? 'Buddy healed 100% + You gained +15 HP + 2x Guard Power!'
-            : 'Buddy healed 100% + 2x Guard Power!',
+          isSuperBone ? '🦴 SUPER SCOUT! (20s)' : '⚡ SUPER SCOUT!',
+          playerHealed ? '+15 HP + 2x Power!' : '2x Guard Power!',
           '#ffd54f',
-          3.0
+          2.4
         );
       },
       onKnockback: (id, impulse) => this.enemies.applyKnockback(id, impulse),
@@ -436,12 +462,7 @@ export class GameApp {
         this.playerState.crystals += 10;
         this.sound.playCrystalPickup(3);
         this.persistSaveData();
-        this.desktopHud.showToast(
-          '🐾 BUDDY FETCHED LOOT!',
-          '+16 Shells & +10 Crystals!',
-          '#7ef9ff',
-          2200
-        );
+        this.desktopHud.showToast('🦴 SCOUT FETCHED!', '+16 Ammo & +10💎', '#7ef9ff', 1800);
       },
       onBoopBall: (impulse) => {
         this.world.slapBeachBall(impulse);
@@ -566,13 +587,16 @@ export class GameApp {
       this.vfx.spawnCrystalShatter(pos.clone().add(new THREE.Vector3(0, 2, 0)), 0xffeb3b);
       this.persistSaveData();
       this.announce(
-        level === 50 ? 'CHECKPOINT 50 — HALFWAY!' : `CHECKPOINT ${level} REACHED!`,
-        level === 90
-          ? '+40 Shells & Full HP! Climb to the Summit Boss Portal!'
-          : '+40 Shells & Full HP! Progress saved on Crystal Mountain!',
+        level === 50 ? 'CHECKPOINT 2 (HALFWAY)!' : `CHECKPOINT ${level === 33 ? 1 : 3}!`,
+        '+40 AMMO & FULL HP!',
         '#ffeb3b',
-        3.2
+        2.5
       );
+    });
+
+    // Physical 3D Shootable / Slappable Shop & Upgrade Arcade Buttons (ZERO VR modals!)
+    this.world.setOnPhysicalPadHit((padId, pos) => {
+      this.handlePhysicalPadAction(padId, pos);
     });
 
     // 7. UI Systems
@@ -636,14 +660,10 @@ export class GameApp {
     // React to entering/exiting VR cleanly
     this.locomotion.onVRStateChange((inVR) => {
       if (inVR) {
+        this.shopUI.close(); // NEVER leave desktop Shop modal open when entering VR!
         this.mainMenu.hide();
         this.desktopHud.setVisible(false);
-        this.announce(
-          'WELCOME TO MONK PLUSH VR!',
-          'Slap the ground with your palms to move!',
-          '#00e5ff',
-          3.5
-        );
+        this.announce('MONK PLUSH VR!', 'Slap Ground to Move!', '#00e5ff', 2.4);
       } else if (this.started && !this.mainMenu.isVisible) {
         this.desktopHud.setVisible(true);
       }
@@ -773,16 +793,20 @@ export class GameApp {
 
   private openShopOverlay(tab: ShopTab): void {
     if (this.mainMenu.isVisible) return;
+    // STRICT ZERO-LOCKOUT RULE: NEVER open modal overlay in VR!
+    // In VR, Nolan slaps or shoots the physical 3D Shop & Upgrade buttons directly.
+    if (this.locomotion.isVRPresenting()) {
+      this.shopUI.close();
+      return;
+    }
     this.sound.playButtonClick();
     if (this.shopUI.openState) {
       this.shopUI.close();
       return;
     }
-    const isVR = this.locomotion.isVRPresenting();
-    if (!isVR) {
-      this.locomotion.setPointerLockEnabled(false);
-    }
-    this.shopUI.open(tab, this.playerState, isVR, this.camera);
+    this.locomotion.setPointerLockEnabled(false);
+    this.shopOpenOrigin.copy(this.locomotion.getPlayerColliderPos());
+    this.shopUI.open(tab, this.playerState, false, this.camera);
   }
 
   public enterMode(newMode: GameMode): void {
@@ -863,6 +887,7 @@ export class GameApp {
         this.playerState,
         this.world.getZombieSpawnPoints('adventure')
       );
+      this.syncZoneGates();
       this.throwables.spawnTntBarrels(this.world.getTntSpawnPoints('adventure'));
       const cp = this.playerState.hardcoreNoCheckpoints
         ? 0
@@ -873,19 +898,9 @@ export class GameApp {
           : this.world.getSpawnPoint('hub');
       this.locomotion.teleport(sp.position, sp.yaw);
       if (newMode === 'hub') {
-        this.announce(
-          'CRYSTAL MOUNTAIN PLAYGROUND',
-          'Wave in the Mirror, shoot the Beach Ball Hoop, or fire the Launch Cannon!',
-          '#38bdf8',
-          3.6
-        );
+        this.announce('MOUNTAIN HUB!', 'Pet Scout & Explore!', '#38bdf8', 2.4);
       } else {
-        this.announce(
-          'CRYSTAL MOUNTAIN ADVENTURE!',
-          'Collect Crystals, detonate TNT & climb to Level 100!',
-          '#ffca28',
-          3.4
-        );
+        this.announce('ZONE 1: CLEAR 5 ZOMBIES!', 'Open Gate 1!', '#ffca28', 2.6);
       }
     }
 
@@ -894,6 +909,70 @@ export class GameApp {
       0
     );
     this.syncWeaponMesh();
+  }
+
+  private syncZoneGates(): void {
+    const gs = this.enemies.getZoneGateStatus();
+    this.world.setZoneGateState(1, gs.zone1Remaining, gs.zone1Open);
+    this.world.setZoneGateState(2, gs.zone2Remaining, gs.zone2Open);
+    this.world.setZoneGateState(3, gs.zone3Remaining, gs.zone3Open);
+  }
+
+  private handlePhysicalPadAction(
+    padId: string,
+    pos?: THREE.Vector3,
+    bypassDebounce = false
+  ): { ok: boolean; message: string } {
+    if (!bypassDebounce && this.physicalPadCooldown > 0) {
+      return { ok: false, message: '' };
+    }
+    this.physicalPadCooldown = 0.45;
+    const effectPos = pos ?? this.locomotion.getPlayerColliderPos();
+    this.world.pressPhysicalButton(padId);
+
+    let res: { ok: boolean; message: string };
+    switch (padId) {
+      case 'shop_btn_ammo':
+        res = this.buyShells();
+        break;
+      case 'shop_btn_grenade':
+        res = this.buyGrenades();
+        break;
+      case 'shop_btn_smoke':
+        res = this.buySmokes();
+        break;
+      case 'shop_btn_scout':
+        res = this.buySuperBone();
+        break;
+      case 'shop_btn_heal':
+        res = this.buyMedPlush();
+        break;
+      case 'hub_upgrade_station':
+      case 'cp_upgrade_lv33':
+      case 'cp_upgrade_lv50':
+      case 'cp_upgrade_lv90':
+      case 'cp_upgrade_summit': {
+        const upg = this.weapons.upgradeWeapon(this.playerState, effectPos);
+        res = { ok: upg.ok, message: upg.message };
+        if (upg.ok) {
+          this.syncWeaponMesh();
+          this.vfx.spawnFireworks(effectPos.clone().add(new THREE.Vector3(0, 1.8, 0)), 4);
+        }
+        break;
+      }
+      default:
+        return { ok: false, message: 'Unknown pad' };
+    }
+
+    if (res.ok) {
+      this.vfx.spawnCrystalShatter(effectPos.clone().add(new THREE.Vector3(0, 0.8, 0)), 0x00e676);
+      this.locomotion.triggerHaptic('both', 0.55, 90);
+      this.announce(res.message, '', '#00e676', 2.0);
+    } else {
+      this.sound.playDowngradeWomp();
+      this.announce(res.message, '', '#ffab40', 2.0);
+    }
+    return res;
   }
 
   private fireLaunchCannon(
@@ -1059,64 +1138,64 @@ export class GameApp {
   private buyShells(): { ok: boolean; message: string } {
     if (this.playerState.crystals < 10) {
       this.sound.playDowngradeWomp();
-      return { ok: false, message: 'Need 10 Crystals for +24 Shells!' };
+      return { ok: false, message: 'NEED 10 💎!' };
     }
     this.playerState.crystals -= 10;
     this.playerState.shells += 24;
     this.sound.playSellChime();
     this.persistSaveData();
-    return { ok: true, message: 'Bought +24 Weapon Shells!' };
+    return { ok: true, message: '+24 AMMO!' };
   }
 
   private buyGrenades(): { ok: boolean; message: string } {
     if (this.playerState.crystals < 15) {
       this.sound.playDowngradeWomp();
-      return { ok: false, message: 'Need 15 Crystals for +3 Grenades!' };
+      return { ok: false, message: 'NEED 15 💎!' };
     }
     this.playerState.crystals -= 15;
     this.playerState.grenades += 3;
     this.sound.playSellChime();
     this.persistSaveData();
-    return { ok: true, message: 'Bought +3 Cartoon Grenades!' };
+    return { ok: true, message: '+3 GRENADES!' };
   }
 
   private buySmokes(): { ok: boolean; message: string } {
     if (this.playerState.crystals < 15) {
       this.sound.playDowngradeWomp();
-      return { ok: false, message: 'Need 15 Crystals for +3 Smoke Bombs!' };
+      return { ok: false, message: 'NEED 15 💎!' };
     }
     this.playerState.crystals -= 15;
     this.playerState.smokeBombs += 3;
     this.sound.playSellChime();
     this.persistSaveData();
-    return { ok: true, message: 'Bought +3 Smoke Bombs!' };
+    return { ok: true, message: '+3 SMOKES!' };
   }
 
   private buyMedPlush(): { ok: boolean; message: string } {
     if (this.playerState.crystals < 15) {
       this.sound.playDowngradeWomp();
-      return { ok: false, message: 'Need 15 Crystals for Med Plush!' };
+      return { ok: false, message: 'NEED 15 💎!' };
     }
     if (this.playerState.hp >= this.playerState.maxHp) {
-      return { ok: false, message: 'Already at Full Health!' };
+      return { ok: false, message: 'FULL HP!' };
     }
     this.playerState.crystals -= 15;
     this.playerState.hp = Math.min(this.playerState.maxHp, this.playerState.hp + 50);
     this.sound.playSellChime();
     this.persistSaveData();
-    return { ok: true, message: 'Healed +50 HP with Med Plush!' };
+    return { ok: true, message: '+50 HP!' };
   }
 
   private buySuperBone(): { ok: boolean; message: string } {
     if (this.playerState.crystals < 15) {
       this.sound.playDowngradeWomp();
-      return { ok: false, message: 'Need 15 Crystals for Boxer Super-Bone!' };
+      return { ok: false, message: 'NEED 15 💎!' };
     }
     this.playerState.crystals -= 15;
     this.buddy.petAndHelp(this.playerState, true);
     this.sound.playSellChime();
     this.persistSaveData();
-    return { ok: true, message: '🦴 Fed Buddy a Super-Bone! 20s Super Good Boy Mode!' };
+    return { ok: true, message: '🦴 SUPER SCOUT!' };
   }
 
   private selectSkin(skinId: string): { ok: boolean; message: string } {
@@ -1204,23 +1283,39 @@ export class GameApp {
     }
 
     switch (target.kind) {
-      case 'shop':
-      case 'skin_mirror':
+      case 'shop': {
+        if (target.payload?.instantBuy) {
+          this.handlePhysicalPadAction(target.id, target.position);
+          return;
+        }
+        if (this.locomotion.isVRPresenting()) {
+          // Never open blocking modal in VR — slap or shoot the 5 counter buttons instead!
+          this.announce('SLAP OR SHOOT A BUTTON!', 'Ammo • Grenade • Smoke • Scout • Heal', '#7ef9ff', 2.0);
+          return;
+        }
         this.openShopOverlay('shop');
         break;
-      case 'upgrade': {
-        const upgStatus = this.weapons.getUpgradeStatus(this.playerState);
-        // Instant effortless upgrade when slapping/gripping a Checkpoint Mini-Upgrade Pad or in VR when ready!
-        if (
-          upgStatus.canUpgrade &&
-          (target.id.startsWith('cp_upgrade_') || this.locomotion.isVRPresenting())
-        ) {
-          const res = this.weapons.upgradeWeapon(this.playerState, target.position);
-          if (res.ok) {
-            this.syncWeaponMesh();
-            this.vfx.spawnFireworks(target.position.clone().add(new THREE.Vector3(0, 2, 0)), 4);
-            return;
+      }
+      case 'skin_mirror': {
+        if (this.locomotion.isVRPresenting()) {
+          // Cycle unlocked skins instantly in VR with zero popup modal!
+          const unlocked = this.playerState.unlockedSkins;
+          const idx = Math.max(0, unlocked.indexOf(this.playerState.activeSkin));
+          const nextSkin = unlocked[(idx + 1) % unlocked.length];
+          if (nextSkin) {
+            const res = this.selectSkin(nextSkin);
+            this.announce(res.message, '', '#ffeb3b', 2.0);
           }
+          return;
+        }
+        this.openShopOverlay('shop');
+        break;
+      }
+      case 'upgrade': {
+        // Always try instant 3D physical upgrade first (both VR & Checkpoint pads!)
+        if (target.payload?.instantUpgrade || this.locomotion.isVRPresenting()) {
+          this.handlePhysicalPadAction(target.id, target.position);
+          return;
         }
         this.openShopOverlay('upgrade');
         break;
@@ -1449,6 +1544,7 @@ export class GameApp {
     if (this.palmInteractCooldown > 0) this.palmInteractCooldown -= dt;
     if (this.supplyPadCooldown > 0) this.supplyPadCooldown -= dt;
     if (this.buddyEnemyHitCooldown > 0) this.buddyEnemyHitCooldown -= dt;
+    if (this.physicalPadCooldown > 0) this.physicalPadCooldown -= dt;
     if (this.crystalComboTimer > 0) {
       this.crystalComboTimer -= dt;
       if (this.crystalComboTimer <= 0) this.crystalCombo = 0;
@@ -1548,9 +1644,15 @@ export class GameApp {
       }
     }
 
-    // VR Shop Panel pointer interaction
-    const vrShopConsumed = this.shopUI.updateVRPointer(aimRay, input.fireJustPressed);
-    const uiBlockingCombat = this.shopUI.openState || vrShopConsumed;
+    // Auto-close Desktop Shop overlay if player walks > 6m away (and NEVER allow open ShopUI in VR!)
+    if (this.shopUI.openState) {
+      if (input.isVR || playerPos.distanceTo(this.shopOpenOrigin) > 6.5) {
+        this.shopUI.close();
+      }
+    }
+
+    // Only Desktop Shop overlay blocks mouse shooting; VR controls are NEVER blocked!
+    const uiBlockingCombat = !input.isVR && this.shopUI.openState;
 
     // Gather all active DamageTargets across current mode (including TNT Barrels & Beach Ball!)
     const damageTargets: DamageTarget[] = [];
@@ -1627,14 +1729,19 @@ export class GameApp {
           }
         }
 
-        // 3. VR Physical Palm-Slap to interact with Upgrade Pads, Shop, Planes, Turrets, Bins!
+        // 3. VR Physical Palm-Slap to interact with 3D Shop/Upgrade Buttons, Planes, Turrets, Bins!
         if (input.isVR && this.palmInteractCooldown <= 0) {
-          const slapR = Math.max(1.35, item.radius * 0.55);
+          // Skip non-instant generic shop booth hitbox in VR so only the 5 real buttons trigger
+          if (item.id === 'hub_shop') continue;
+          const slapR =
+            item.payload?.instantBuy || item.payload?.instantUpgrade
+              ? Math.max(0.95, item.radius * 0.72)
+              : Math.max(1.35, item.radius * 0.55);
           if (
             palms.left.distanceTo(item.position) <= slapR ||
             palms.right.distanceTo(item.position) <= slapR
           ) {
-            this.palmInteractCooldown = 1.25;
+            this.palmInteractCooldown = 1.0;
             this.handleInteract(item);
             break;
           }
@@ -1711,6 +1818,9 @@ export class GameApp {
       }
     } else {
       this.enemies.update(dt, playerPos, this.playerState, colliders);
+      if (this.mode === 'hub' || this.mode === 'adventure') {
+        this.syncZoneGates();
+      }
       if (this.mode === 'boss') {
         this.boss.update(dt, playerPos, this.playerState);
       }
@@ -1758,10 +1868,11 @@ export class GameApp {
     }
 
     // VR physical palm petting + Desktop [F] key petting/helping!
-    if (!uiBlockingCombat && !this.playerState.inPlane) {
+    // NEVER blocked by any UI state — Scout can ALWAYS be petted!
+    if (!this.playerState.inPlane) {
       if (input.isVR) {
         this.buddy.checkPalmPet([palms.left, palms.right], this.playerState);
-      } else if (input.petPressed) {
+      } else if (!uiBlockingCombat && input.petPressed) {
         if (this.buddy.getPosition().distanceTo(playerPos) > 10) {
           this.buddy.teleportNear(playerPos, 0);
         }
@@ -2024,6 +2135,34 @@ export class GameApp {
         const dz = bp.z - camPos.z;
         const yaw = Math.atan2(-dx, -dz);
         this.locomotion.teleport(camPos, yaw);
+      },
+      simulateVRStandingPalmReach: (standingEyeHeight = 1.35, rawHandY = 0.68) =>
+        this.locomotion.simulateVRStandingPalmReach(standingEyeHeight, rawHandY),
+      getGateStates: () => ({
+        world: this.world.getGateStates(),
+        combat: this.enemies.getZoneGateStatus()
+      }),
+      killZoneZombies: (zone: 1 | 2 | 3) => {
+        const killed = this.enemies.killZoneZombies(zone, this.playerState);
+        this.syncZoneGates();
+        return killed;
+      },
+      triggerShopPad: (padId: string) =>
+        this.handlePhysicalPadAction(
+          padId,
+          this.locomotion.getPlayerColliderPos(),
+          true
+        ),
+      getInputHealth: () => ({
+        ...this.locomotion.getInputHealth(),
+        shopOpen: this.shopUI.openState,
+        menuVisible: this.mainMenu.isVisible,
+        ammo: this.weapons.getAmmoStatus(this.playerState),
+        canFire: !this.shopUI.openState && !this.mainMenu.isVisible
+      }),
+      walkTo: (x: number, y: number, z: number, yaw = 0) => {
+        this.tmpVec.set(x, y, z);
+        this.locomotion.teleport(this.tmpVec, yaw);
       }
     };
   }

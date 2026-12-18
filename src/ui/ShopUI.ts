@@ -134,40 +134,26 @@ export class ShopUI {
     tab: ShopTab,
     state: PlayerState,
     isVR: boolean,
-    camera?: THREE.Camera
+    _camera?: THREE.Camera
   ): void {
+    // STRICT VR ZERO-LOCKOUT RULE: NEVER open a modal overlay in VR!
+    // In VR, Nolan slaps or shoots the physical 3D arcade buttons directly in the world!
+    if (isVR) {
+      this.close();
+      return;
+    }
+
     this.isOpen = true;
-    this.isVRMode = isVR;
+    this.isVRMode = false;
     this.activeTab = tab;
     this.feedbackMsg = '';
     this.lastState = state;
-
-    if (isVR) {
-      this.overlayEl.style.display = 'none';
-      this.vrPanelGroup.visible = true;
-      if (camera) {
-        const camPos = new THREE.Vector3();
-        const camDir = new THREE.Vector3();
-        camera.getWorldPosition(camPos);
-        camera.getWorldDirection(camDir);
-        camDir.y = 0;
-        if (camDir.lengthSq() < 0.01) camDir.set(0, 0, -1);
-        camDir.normalize();
-        this.vrPanelGroup.position
-          .copy(camPos)
-          .addScaledVector(camDir, 1.65);
-        this.vrPanelGroup.position.y = camPos.y - 0.05;
-        this.vrPanelGroup.lookAt(camPos.x, this.vrPanelGroup.position.y, camPos.z);
-      }
-      this.renderVRPanel(state);
-    } else {
-      this.vrPanelGroup.visible = false;
-      this.overlayEl.style.display = 'flex';
-      if (document.pointerLockElement) {
-        document.exitPointerLock?.();
-      }
-      this.renderDesktop(state);
+    this.vrPanelGroup.visible = false;
+    this.overlayEl.style.display = 'flex';
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
     }
+    this.renderDesktop(state);
   }
 
   public close(): void {
@@ -287,45 +273,40 @@ export class ShopUI {
       ">
         <!-- Top Header -->
         <div style="display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; margin-bottom:16px;">
-          <div>
-            <div style="font-size:1.55rem; font-weight:900; letter-spacing:0.02em; color:#ffeb3b;">
-              ${this.activeTab === 'shop' ? '🐵 MONK PLUSH SHOP' : '⚡ CRYSTAL UPGRADE STATION'}
-            </div>
-            <div style="font-size:0.86rem; color:#cbd5e1;">
-              Spend Crystals on gear & skins, or risk 3 upgraded weapon copies!
-            </div>
+          <div style="font-size:1.55rem; font-weight:900; letter-spacing:0.02em; color:#ffeb3b;">
+            ${this.activeTab === 'shop' ? '🐵 MONK SHOP' : '⚡ UPGRADE'}
           </div>
-          <div style="display:flex; align-items:center; gap:12px;">
+          <div style="display:flex; align-items:center; gap:10px;">
             <div style="
               background:rgba(0,229,255,0.16); border:2px solid #00e5ff; border-radius:14px;
-              padding:8px 14px; font-weight:900; font-size:1.05rem; color:#7ef9ff;
-            ">💎 ${state.crystals} CRYSTALS</div>
+              padding:7px 14px; font-weight:900; font-size:1.05rem; color:#7ef9ff;
+            ">💎 ${state.crystals}</div>
             <div style="
               background:rgba(255,213,79,0.16); border:2px solid #ffd54f; border-radius:14px;
-              padding:8px 14px; font-weight:900; font-size:1.05rem; color:#ffe082;
-            ">☠ ${state.kills} KILLS</div>
-            <button data-action="close" class="monk-btn danger" style="padding:8px 16px; font-size:0.9rem;">✕ CLOSE</button>
+              padding:7px 14px; font-weight:900; font-size:1.05rem; color:#ffe082;
+            ">☠ ${state.kills} KO</div>
+            <button data-action="close" class="monk-btn danger" style="padding:7px 16px; font-size:0.9rem;">✕ CLOSE</button>
           </div>
         </div>
 
         <!-- Tabs -->
-        <div style="display:flex; gap:12px; margin-bottom:18px;">
+        <div style="display:flex; gap:12px; margin-bottom:16px;">
           <button data-action="tab-shop" class="monk-btn ${this.activeTab === 'shop' ? 'secondary' : ''}" style="
             flex:1; opacity:${this.activeTab === 'shop' ? 1 : 0.65};
             ${this.activeTab !== 'shop' ? 'background:#1e293b; box-shadow:0 4px 0 #0f172a;' : ''}
-          ">🛒 MONK PLUSH SHOP & SKINS</button>
-          <button data-action="tab-upgrade" class="monk-btn ${this.activeTab === 'upgrade' ? '' : ''}" style="
+          ">🛒 SHOP & SKINS</button>
+          <button data-action="tab-upgrade" class="monk-btn" style="
             flex:1; opacity:${this.activeTab === 'upgrade' ? 1 : 0.65};
             ${this.activeTab !== 'upgrade' ? 'background:#1e293b; box-shadow:0 4px 0 #0f172a;' : ''}
-          ">⚡ WEAPON UPGRADE STATION (3-COPY RULE)</button>
+          ">⚡ UPGRADE GUN</button>
         </div>
 
         ${
           this.feedbackMsg
             ? `<div style="
-                margin-bottom:14px; padding:10px 16px; border-radius:12px;
+                margin-bottom:12px; padding:9px 14px; border-radius:12px;
                 background:rgba(15,23,42,0.8); border:2px solid ${this.feedbackColor};
-                color:${this.feedbackColor}; font-weight:800; text-align:center;
+                color:${this.feedbackColor}; font-weight:900; text-align:center;
               ">${this.feedbackMsg}</div>`
             : ''
         }
@@ -333,106 +314,89 @@ export class ShopUI {
         ${
           this.activeTab === 'shop'
             ? `
-          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:18px;">
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:16px;">
             <!-- Gear Column -->
-            <div style="display:flex; flex-direction:column; gap:10px;">
-              <div style="font-weight:900; font-size:1.05rem; color:#7ef9ff; margin-bottom:2px;">🎒 AMMO, GEAR & BUDDY TREATS</div>
-              ${this.renderGearCard('buy-shells', '🔫 +24 Weapon Shells', `Current: ${state.shells} shells`, '💎 10')}
-              ${this.renderGearCard('buy-grenades', '💣 +3 Cartoon Grenades', `Current: ${state.grenades} grenades`, '💎 15')}
-              ${this.renderGearCard('buy-smokes', '💨 +3 Smoke Bombs', `Blinds enemies! Current: ${state.smokeBombs}`, '💎 15')}
-              ${this.renderGearCard('buy-med', '❤️ Med Plush (+50 HP)', `HP: ${Math.ceil(state.hp)}/${state.maxHp}`, '💎 15')}
-              ${this.renderGearCard('buy-super-bone', '🦴 Boxer Super-Bone', 'Heals Buddy 100% + 20s Super Good Boy Mode!', '💎 15')}
+            <div style="display:flex; flex-direction:column; gap:9px;">
+              <div style="font-weight:900; font-size:1.0rem; color:#7ef9ff;">🎒 GEAR & SCOUT TREATS</div>
+              ${this.renderGearCard('buy-shells', '🔫 +24 AMMO', `${state.shells} shells`, '💎 10')}
+              ${this.renderGearCard('buy-grenades', '💣 +3 GRENADES', `${state.grenades} owned`, '💎 15')}
+              ${this.renderGearCard('buy-smokes', '💨 +3 SMOKES', `${state.smokeBombs} owned`, '💎 15')}
+              ${this.renderGearCard('buy-med', '❤️ +50 HP HEAL', `${Math.ceil(state.hp)}/${state.maxHp} HP`, '💎 15')}
+              ${this.renderGearCard('buy-super-bone', '🦴 SCOUT BONE', '100% HP + 20s Super Scout!', '💎 15')}
             </div>
 
             <!-- Skins Column -->
-            <div style="display:flex; flex-direction:column; gap:9px;">
-              <div style="font-weight:900; font-size:1.05rem; color:#ffeb3b; margin-bottom:2px;">🐵 MONK PLUSH SKINS (NO LEGS!)</div>
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              <div style="font-weight:900; font-size:1.0rem; color:#ffeb3b;">🐵 MONK SKINS</div>
               ${skinsHtml}
             </div>
           </div>
         `
             : `
-          <div style="display:grid; grid-template-columns:1.1fr 1fr; gap:18px;">
+          <div style="display:grid; grid-template-columns:1.1fr 1fr; gap:16px;">
             <!-- Left: Upgrade Action -->
             <div style="
               background:rgba(30,41,59,0.85); border:3px solid rgba(255,213,79,0.5);
-              border-radius:18px; padding:18px; display:flex; flex-direction:column; gap:12px;
+              border-radius:18px; padding:16px; display:flex; flex-direction:column; gap:10px;
             ">
               <div style="display:flex; justify-content:space-between; align-items:center;">
-                <span style="font-size:0.85rem; color:#94a3b8; font-weight:800;">CURRENT WEAPON</span>
-                <span style="background:#0284c7; padding:3px 10px; border-radius:999px; font-weight:900; font-size:0.8rem;">TIER ${state.weaponTier} / 5</span>
+                <span style="font-size:0.82rem; color:#94a3b8; font-weight:800;">EQUIPPED</span>
+                <span style="background:#0284c7; padding:3px 10px; border-radius:999px; font-weight:900; font-size:0.8rem;">TIER ${state.weaponTier}/5</span>
               </div>
               <div style="font-size:1.45rem; font-weight:900; color:#fff;">${curWep.name}</div>
-              <div style="font-size:0.88rem; color:#cbd5e1;">${curWep.description}</div>
 
               ${
                 nextWep
                   ? `
                 <div style="
                   background:rgba(15,23,42,0.75); border:2px solid #38bdf8;
-                  border-radius:14px; padding:12px; margin-top:4px;
+                  border-radius:14px; padding:12px;
                 ">
-                  <div style="font-size:0.8rem; color:#7ef9ff; font-weight:800;">NEXT UPGRADE (TIER ${nextWep.tier})</div>
-                  <div style="font-size:1.2rem; font-weight:900; color:#ffeb3b;">${nextWep.name}</div>
-                  <div style="font-size:0.82rem; color:#cbd5e1; margin-top:2px;">${nextWep.description}</div>
-                  <div style="margin-top:8px; font-weight:800; font-size:0.9rem; color:${canUpgrade ? '#69f0ae' : '#ffab40'};">
-                    Kills: ${totalKills} / ${nextWep.killsRequired} &nbsp;•&nbsp; Cost: 💎 ${nextCost} ${canUpgrade ? '✅ READY!' : ''}
+                  <div style="font-size:0.78rem; color:#7ef9ff; font-weight:900;">NEXT TIER ${nextWep.tier}</div>
+                  <div style="font-size:1.25rem; font-weight:900; color:#ffeb3b;">${nextWep.name}</div>
+                  <div style="margin-top:6px; font-weight:900; font-size:0.95rem; color:${canUpgrade ? '#69f0ae' : '#ffab40'};">
+                    ☠ ${totalKills}/${nextWep.killsRequired} KILLS &nbsp;•&nbsp; 💎 ${nextCost} ${canUpgrade ? '✅' : ''}
                   </div>
                 </div>
                 <button
                   data-action="upgrade-weapon"
                   class="monk-btn vr"
-                  style="width:100%; font-size:1.1rem; padding:15px 18px; margin-top:4px; opacity:${canUpgrade ? 1 : 0.6};"
-                >⚡ UPGRADE WEAPON (GET 3 COPIES!)</button>
+                  style="width:100%; font-size:1.15rem; padding:15px 18px; opacity:${canUpgrade ? 1 : 0.6};"
+                >⚡ GET ${nextWep.name.toUpperCase()}! (3 COPIES)</button>
               `
                   : `
                 <div style="
                   background:rgba(0,230,118,0.15); border:2px solid #00e676;
                   border-radius:14px; padding:16px; text-align:center; font-weight:900; color:#69f0ae;
-                ">🏆 MAX TIER REACHED! YOU WIELD THE MONK BRASS GATLING!</div>
+                ">🏆 MAX TIER! MONK BRASS GATLING!</div>
               `
               }
             </div>
 
-            <!-- Right: Nolan's 3-Copy Rule Status -->
+            <!-- Right: 3-Copy Status (Zero Verbose Essay!) -->
             <div style="
               background:rgba(30,41,59,0.85); border:3px solid rgba(56,189,248,0.45);
-              border-radius:18px; padding:18px; display:flex; flex-direction:column; gap:12px;
+              border-radius:18px; padding:16px; display:flex; flex-direction:column; gap:12px;
+              justify-content:center;
             ">
-              <div style="font-weight:900; font-size:1.05rem; color:#ffeb3b;">🔥 NOLAN'S 3-COPY RISK RULE</div>
-              <div style="font-size:0.86rem; color:#e2e8f0; line-height:1.45;">
-                Upgrading gives you <b>3 COPIES</b> of your stronger weapon.
-                <br/>• Score <b>at least 1 kill</b> to lock in your power!
-                <br/>• Run out of ammo or get KO'd with <b>0 kills</b> → lose a copy!
-                <br/>• Lose all 3 copies with no kills → drop back to the previous tier!
-              </div>
-
-              <div style="display:flex; gap:10px; margin-top:4px;">
+              <div style="font-weight:900; font-size:1.1rem; color:#ffeb3b; text-align:center;">🔥 3 COPIES</div>
+              <div style="display:flex; gap:10px;">
                 ${copiesHtml}
               </div>
-
               <div style="
-                padding:10px 12px; border-radius:12px; font-weight:800; font-size:0.88rem; text-align:center;
+                padding:10px 12px; border-radius:12px; font-weight:900; font-size:0.92rem; text-align:center;
                 background:${state.upgradedGunCopies > 0 && state.killsWithCurrentCopy === 0 ? 'rgba(255,82,82,0.22)' : 'rgba(0,230,118,0.16)'};
                 border:2px solid ${state.upgradedGunCopies > 0 && state.killsWithCurrentCopy === 0 ? '#ff5252' : '#00e676'};
                 color:${state.upgradedGunCopies > 0 && state.killsWithCurrentCopy === 0 ? '#ff8a80' : '#69f0ae'};
               ">
                 ${
                   state.upgradedGunCopies > 0 && state.killsWithCurrentCopy === 0
-                    ? '⚠️ RISK ACTIVE: Score a kill or lose copies!'
-                    : state.weaponTier > 1
-                      ? `✅ ${state.killsWithCurrentCopy} KILL(S) SCORED WITH CURRENT UPGRADE!`
-                      : '🎯 Score 3 kills to unlock your first 3-copy upgrade!'
+                    ? '⚠️ GET 1 KILL TO KEEP!'
+                    : state.upgradedGunCopies > 0
+                      ? '✅ COPIES LOCKED SAFE!'
+                      : '🎯 3 KILLS = FIRST UPGRADE!'
                 }
               </div>
-
-              ${
-                state.hasGatlingBonus
-                  ? `<div style="padding:8px 12px; border-radius:10px; background:rgba(255,213,79,0.2); border:2px solid #ffd54f; color:#ffe082; font-weight:900; text-align:center;">
-                      ⭐ GATLING GUN STEAL BONUS ACTIVE!
-                    </div>`
-                  : ''
-              }
             </div>
           </div>
         `

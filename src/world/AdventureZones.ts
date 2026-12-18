@@ -5,14 +5,28 @@ import {
   getMountainRockTexture,
   getWoodPlankTexture
 } from '../assets/ProceduralAssets';
-import type { ColliderBox, InteractableTarget, PlayerState } from '../types';
+import type { ColliderBox, DamageTarget, InteractableTarget, PlayerState } from '../types';
 import { createBoxFromCenterSize } from './CollisionWorld';
 import {
   createCrystalClusterMesh,
   makeSignTexture,
   makeWaterfallTexture,
-  type CrystalNode
+  type CrystalNode,
+  type PhysicalArcadeButton
 } from './MountainHub';
+
+export interface ZoneLaserGate {
+  zoneIndex: 1 | 2 | 3;
+  z: number;
+  group: THREE.Group;
+  laserGroup: THREE.Group;
+  signMesh: THREE.Mesh;
+  pylonCaps: THREE.Mesh[];
+  collider: ColliderBox;
+  remaining: number;
+  unlocked: boolean;
+  shatterTimer: number;
+}
 
 export interface CheckpointBeacon {
   level: 33 | 50 | 90;
@@ -96,6 +110,9 @@ export class AdventureZones {
   public readonly adventureZombieSpawns: THREE.Vector3[] = [];
   public readonly adventureTntSpawns: THREE.Vector3[] = [];
   public readonly checkpoints: CheckpointBeacon[] = [];
+  public readonly zoneGates: ZoneLaserGate[] = [];
+  public readonly physicalButtons: PhysicalArcadeButton[] = [];
+  private onPhysicalPadHit?: (padId: string, pos: THREE.Vector3) => void;
 
   public readonly zombieArenaColliders: ColliderBox[] = [];
   public readonly zombieArenaInteractables: InteractableTarget[] = [];
@@ -187,7 +204,207 @@ export class AdventureZones {
     this.buildZone1PinepeakSlopes();
     this.buildZone2AmethystCanyon();
     this.buildZone3SkybridgeRuins();
+    this.buildZoneLaserGates();
     this.buildCrystalVolcanoArena();
+  }
+
+  public setOnPhysicalPadHit(
+    cb: (padId: string, pos: THREE.Vector3) => void
+  ): void {
+    this.onPhysicalPadHit = cb;
+  }
+
+  public pressButton(padId: string): void {
+    const btn = this.physicalButtons.find((b) => b.id === padId);
+    if (btn) btn.pressAnim = 0.26;
+  }
+
+  public getAdventureDamageTargets(): DamageTarget[] {
+    return this.physicalButtons.map((b) => b.damageTarget);
+  }
+
+  /**
+   * Returns all Adventure colliders PLUS only the currently LOCKED Zone Laser Gate colliders.
+   */
+  public getActiveAdventureColliders(): ColliderBox[] {
+    const result = this.adventureColliders.slice();
+    for (const gate of this.zoneGates) {
+      if (!gate.unlocked) {
+        result.push(gate.collider);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Updates a Zone Laser Barrier Gate's remaining zombie counter and lock state.
+   * Returns true if lock state changed (so WorldBuilder immediately refreshes CollisionWorld!).
+   */
+  public setZoneGateState(
+    zoneIndex: 1 | 2 | 3,
+    remainingZombies: number,
+    unlocked: boolean
+  ): boolean {
+    const gate = this.zoneGates.find((g) => g.zoneIndex === zoneIndex);
+    if (!gate) return false;
+
+    const cleanRemaining = Math.max(0, Math.round(remainingZombies));
+    const shouldUnlock = unlocked || cleanRemaining <= 0;
+    const lockChanged = gate.unlocked !== shouldUnlock;
+    const countChanged = gate.remaining !== cleanRemaining;
+
+    if (!lockChanged && !countChanged) return false;
+
+    gate.remaining = cleanRemaining;
+    gate.unlocked = shouldUnlock;
+
+    if (shouldUnlock) {
+      if (lockChanged) {
+        gate.shatterTimer = 0.45;
+      }
+      gate.laserGroup.visible = false;
+      for (const cap of gate.pylonCaps) {
+        (cap.material as THREE.MeshBasicMaterial).color.setHex(0x00ff88);
+      }
+    } else {
+      gate.laserGroup.visible = true;
+      for (const cap of gate.pylonCaps) {
+        (cap.material as THREE.MeshBasicMaterial).color.setHex(0xff1744);
+      }
+    }
+
+    // Refresh crisp ultra-short counter banner!
+    const mat = gate.signMesh.material as THREE.MeshBasicMaterial;
+    mat.map?.dispose();
+    mat.map = makeSignTexture(
+      shouldUnlock ? '✅ OPEN!' : `🔒 ${cleanRemaining} LEFT`,
+      shouldUnlock ? `ZONE ${zoneIndex} CLEARED!` : 'CLEAR ZOMBIES!',
+      {
+        bg: shouldUnlock ? '#004d26' : '#5e0a16',
+        border: shouldUnlock ? '#00ff88' : '#ffd54f',
+        titleColor: shouldUnlock ? '#69ff9c' : '#ffea00',
+        subtitleColor: '#ffffff',
+        width: 1024,
+        height: 360
+      }
+    );
+    mat.needsUpdate = true;
+
+    return lockChanged;
+  }
+
+  private buildZoneLaserGates(): void {
+    const gateSpecs: {
+      zoneIndex: 1 | 2 | 3;
+      z: number;
+      yBase: number;
+      width: number;
+      height: number;
+      initialCount: number;
+    }[] = [
+      { zoneIndex: 1, z: -76.5, yBase: 4.2, width: 32, height: 15, initialCount: 5 },
+      { zoneIndex: 2, z: -134.5, yBase: 11.5, width: 32, height: 17, initialCount: 6 },
+      { zoneIndex: 3, z: -213.5, yBase: 29.0, width: 34, height: 18, initialCount: 7 }
+    ];
+
+    const obsidianMat = new THREE.MeshLambertMaterial({ color: 0x201533 });
+
+    for (const spec of gateSpecs) {
+      const g = new THREE.Group();
+      g.position.set(0, spec.yBase, spec.z);
+      this.adventureGroup.add(g);
+
+      const halfW = spec.width * 0.42;
+      const pylonCaps: THREE.Mesh[] = [];
+
+      for (const side of [-1, 1]) {
+        const pylon = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.75, 1.0, spec.height * 0.65, 8),
+          obsidianMat
+        );
+        pylon.position.set(side * halfW, spec.height * 0.32, 0);
+        g.add(pylon);
+
+        const cap = new THREE.Mesh(
+          new THREE.OctahedronGeometry(1.1, 0),
+          new THREE.MeshBasicMaterial({ color: 0xff1744 })
+        );
+        cap.position.set(side * halfW, spec.height * 0.68, 0);
+        g.add(cap);
+        pylonCaps.push(cap);
+      }
+
+      // Glowing red/gold horizontal laser barrier bars + translucent forcefield curtain!
+      const laserGroup = new THREE.Group();
+      const beamMat = new THREE.MeshBasicMaterial({ color: 0xff1744 });
+      const goldBeamMat = new THREE.MeshBasicMaterial({ color: 0xffd54f });
+      for (let i = 0; i < 6; i++) {
+        const by = 1.2 + i * 1.55;
+        const beam = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.14, 0.14, halfW * 2, 8),
+          i % 2 === 0 ? beamMat : goldBeamMat
+        );
+        beam.rotation.z = Math.PI / 2;
+        beam.position.set(0, by, 0);
+        laserGroup.add(beam);
+      }
+
+      const curtain = new THREE.Mesh(
+        new THREE.PlaneGeometry(halfW * 2, 10.5),
+        new THREE.MeshBasicMaterial({
+          color: 0xff1744,
+          transparent: true,
+          opacity: 0.24,
+          side: THREE.DoubleSide,
+          depthWrite: false
+        })
+      );
+      curtain.position.set(0, 5.2, 0);
+      laserGroup.add(curtain);
+      g.add(laserGroup);
+
+      // HUGE ultra-short counter banner right at center of Gate!
+      const signMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(8.6, 2.8, 0.3),
+        new THREE.MeshBasicMaterial({
+          map: makeSignTexture(`🔒 ${spec.initialCount} LEFT`, 'CLEAR ZOMBIES!', {
+            bg: '#5e0a16',
+            border: '#ffd54f',
+            titleColor: '#ffea00',
+            subtitleColor: '#ffffff',
+            width: 1024,
+            height: 360
+          })
+        })
+      );
+      signMesh.position.set(0, 6.2, 0.35);
+      g.add(signMesh);
+
+      const collider = createBoxFromCenterSize(
+        0,
+        spec.yBase + spec.height * 0.5,
+        spec.z,
+        spec.width,
+        spec.height,
+        1.6,
+        'wall',
+        undefined,
+        `zone_gate_${spec.zoneIndex}`
+      );
+
+      this.zoneGates.push({
+        zoneIndex: spec.zoneIndex,
+        z: spec.z,
+        group: g,
+        laserGroup,
+        signMesh,
+        pylonCaps,
+        collider,
+        remaining: spec.initialCount,
+        unlocked: false,
+        shatterTimer: 0
+      });
+    }
   }
 
   private addPlatform(
@@ -473,26 +690,63 @@ export class AdventureZones {
     upgGroup.add(ring);
     this.checkpointMiniAnvilRings.push(ring);
 
+    // GIANT GLOWING GREEN 3D "⚡ UPGRADE" ARCADE BUTTON right on top of the mini forge!
+    const upgBtnCap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.75, 0.85, 0.38, 14),
+      new THREE.MeshLambertMaterial({
+        color: 0x00e676,
+        emissive: 0x00c853,
+        emissiveIntensity: 0.65
+      })
+    );
+    upgBtnCap.position.y = 1.38;
+    upgGroup.add(upgBtnCap);
+
     const upgSign = new THREE.Mesh(
       new THREE.BoxGeometry(3.2, 0.95, 0.14),
       new THREE.MeshBasicMaterial({
-        map: makeSignTexture('UPGRADE GUN!', 'SLAP / PRESS E', {
-          bg: '#311b92',
-          border: '#ffd54f',
-          titleColor: '#ffd54f',
-          subtitleColor: '#80f0ff'
+        map: makeSignTexture('⚡ UPGRADE', 'SLAP OR SHOOT!', {
+          bg: '#1b5e20',
+          border: '#00ff88',
+          titleColor: '#ffea00',
+          subtitleColor: '#ffffff'
         })
       })
     );
-    upgSign.position.set(0, 2.55, -0.35);
+    upgSign.position.set(0, 2.65, -0.35);
     upgGroup.add(upgSign);
 
+    const upgId = `cp_upgrade_${idSuffix}`;
+    const upgWorldPos = new THREE.Vector3(ux, y + 1.38, uz);
+    this.physicalButtons.push({
+      id: upgId,
+      capMesh: upgBtnCap,
+      baseY: 1.38,
+      pressAnim: 0,
+      worldPos: upgWorldPos,
+      damageTarget: {
+        id: upgId,
+        kind: 'target_dummy',
+        team: 'neutral',
+        position: upgWorldPos,
+        radius: 1.1,
+        hp: 9999,
+        maxHp: 9999,
+        alive: true,
+        onHit: (_dmg, hitPos) => {
+          this.pressButton(upgId);
+          this.onPhysicalPadHit?.(upgId, hitPos);
+        }
+      }
+    });
+
     this.adventureInteractables.push({
-      id: `cp_upgrade_${idSuffix}`,
+      id: upgId,
       kind: 'upgrade',
       position: new THREE.Vector3(ux, y + 1.1, uz),
       radius: 3.6,
-      label: 'Upgrade Weapon Here! (Slap / Press E)'
+      label: '⚡ UPGRADE GUN!',
+      payload: { instantUpgrade: true }
     });
 
     // 2. RIGHT: Free Ammo & Health Supply Pad
@@ -538,7 +792,7 @@ export class AdventureZones {
     const supSign = new THREE.Mesh(
       new THREE.BoxGeometry(3.2, 0.95, 0.14),
       new THREE.MeshBasicMaterial({
-        map: makeSignTexture('AMMO & HEAL!', '+40 SHELLS • FULL HP', {
+        map: makeSignTexture('AMMO & HEAL', 'WALK OVER!', {
           bg: '#004d40',
           border: '#00ff88',
           titleColor: '#b9f6ca',
@@ -746,8 +1000,8 @@ export class AdventureZones {
       new THREE.BoxGeometry(6.2, 1.5, 0.22),
       new THREE.MeshBasicMaterial({
         map: makeSignTexture(
-          'ZONE 1: PINEPEAK SLOPES',
-          'LEVELS 1–33 • SHOOT TNT BARRELS & BOUNCE HIGH!',
+          'PINEPEAK SLOPES',
+          'ZONE 1',
           { bg: '#1b5e20', border: '#76ff03', titleColor: '#ffffff', subtitleColor: '#ffd54f' }
         )
       })
@@ -872,6 +1126,7 @@ export class AdventureZones {
       'purple'
     );
 
+    // All Zone 1 zombie spawns placed strictly IN FRONT of Gate 1 (z > -76.5)
     this.adventureZombieSpawns.push(
       new THREE.Vector3(-4, 0.5, -34),
       new THREE.Vector3(4, 0.5, -38),
@@ -879,8 +1134,8 @@ export class AdventureZones {
       new THREE.Vector3(5, 2.0, -52),
       new THREE.Vector3(-3, 3.7, -64),
       new THREE.Vector3(6, 3.7, -68),
-      new THREE.Vector3(-5, 6.5, -81),
-      new THREE.Vector3(5, 6.5, -84)
+      new THREE.Vector3(-4, 3.7, -72),
+      new THREE.Vector3(4, 3.7, -73)
     );
 
     this.addCheckpointBeacon(
@@ -888,8 +1143,8 @@ export class AdventureZones {
       0,
       6.0,
       -90,
-      'CHECKPOINT 1 — LV 33',
-      'PINEPEAK SLOPES CLEARED!'
+      'CHECKPOINT 1',
+      'LV 33'
     );
   }
 
@@ -968,8 +1223,8 @@ export class AdventureZones {
       new THREE.BoxGeometry(6.4, 1.5, 0.22),
       new THREE.MeshBasicMaterial({
         map: makeSignTexture(
-          'ZONE 2: AMETHYST CANYON',
-          'LEVELS 34–66 • CLIMB GLOWING CRYSTAL LEDGES!',
+          'AMETHYST CLIFFS',
+          'ZONE 2',
           { bg: '#4a148c', border: '#e040fb', titleColor: '#ffffff', subtitleColor: '#ffd54f' }
         )
       })
@@ -1028,8 +1283,8 @@ export class AdventureZones {
       0,
       15.0,
       -140,
-      'CHECKPOINT 2 — LV 50',
-      'HALFWAY CHECKPOINT REACHED!'
+      'CHECKPOINT 2',
+      'LV 50 HALFWAY!'
     );
 
     this.addPlatform(
@@ -1115,15 +1370,16 @@ export class AdventureZones {
       )
     );
 
+    // All Zone 2 zombie spawns placed strictly IN FRONT of Gate 2 (z > -134.5)
     this.adventureZombieSpawns.push(
-      new THREE.Vector3(-5, 7.0, -104),
-      new THREE.Vector3(5, 7.0, -110),
-      new THREE.Vector3(0, 7.0, -117),
+      new THREE.Vector3(-5, 7.0, -102),
+      new THREE.Vector3(5, 7.0, -106),
+      new THREE.Vector3(-4, 7.0, -112),
+      new THREE.Vector3(4, 7.0, -117),
+      new THREE.Vector3(0, 7.0, -122),
       new THREE.Vector3(-5, 10.7, -126),
-      new THREE.Vector3(5, 13.1, -131),
-      new THREE.Vector3(-5, 15.5, -143),
-      new THREE.Vector3(5, 15.5, -146),
-      new THREE.Vector3(0, 24.5, -163)
+      new THREE.Vector3(5, 13.1, -130),
+      new THREE.Vector3(2, 13.1, -132)
     );
   }
 
@@ -1195,8 +1451,8 @@ export class AdventureZones {
       new THREE.BoxGeometry(6.4, 1.5, 0.22),
       new THREE.MeshBasicMaterial({
         map: makeSignTexture(
-          'ZONE 3: SKYBRIDGE RUINS',
-          'LEVELS 67–100 • SOAR PAST SKY WATERFALLS!',
+          'SKYBRIDGE RUINS',
+          'ZONE 3',
           { bg: '#01579b', border: '#ffd54f', titleColor: '#ffd54f', subtitleColor: '#80f0ff' }
         )
       })
@@ -1274,8 +1530,8 @@ export class AdventureZones {
       0,
       34.0,
       -222,
-      'CHECKPOINT 3 — LV 90',
-      'FINAL STRETCH TO LEVEL 100 BOSS!'
+      'CHECKPOINT 3',
+      'LV 90'
     );
 
     this.addPlatform(
@@ -1406,8 +1662,8 @@ export class AdventureZones {
       new THREE.BoxGeometry(11.4, 2.5, 0.3),
       new THREE.MeshBasicMaterial({
         map: makeSignTexture(
-          'JUMP IN → BOSS FIGHT!',
-          'MEGA-ZOMBIE CRYSTAL TITAN • WALK STRAIGHT IN!',
+          'BOSS FIGHT!',
+          'JUMP IN!',
           {
             bg: '#38096b',
             border: '#ffd54f',
@@ -1465,15 +1721,16 @@ export class AdventureZones {
       )
     );
 
+    // All Zone 3 zombie spawns placed strictly IN FRONT of Gate 3 (z > -213.5)
     this.adventureZombieSpawns.push(
+      new THREE.Vector3(-4, 24.5, -162),
+      new THREE.Vector3(4, 24.5, -165),
       new THREE.Vector3(-4, 26.0, -184),
       new THREE.Vector3(4, 26.0, -188),
       new THREE.Vector3(-10, 30.5, -203),
       new THREE.Vector3(10, 30.5, -203),
       new THREE.Vector3(0, 30.5, -205),
-      new THREE.Vector3(-4, 34.5, -220),
-      new THREE.Vector3(4, 34.5, -225),
-      new THREE.Vector3(0, 40.5, -248)
+      new THREE.Vector3(0, 32.6, -210)
     );
   }
 
@@ -1770,8 +2027,8 @@ export class AdventureZones {
       new THREE.BoxGeometry(7.2, 1.55, 0.22),
       new THREE.MeshBasicMaterial({
         map: makeSignTexture(
-          'CRYSTAL VOLCANO SAFE BALCONY',
-          'SHOOT RED TNT BARRELS! • SHOP • RETURN TO HUB',
+          'SAFE BALCONY',
+          'SHOOT TNT!',
           { bg: '#4a1408', border: '#ffd54f', titleColor: '#ffd54f', subtitleColor: '#80f0ff' }
         )
       })
@@ -1921,9 +2178,31 @@ export class AdventureZones {
       beamMat.opacity = active ? 0.24 : 0.12;
     }
 
-    // Animate Checkpoint Mini Upgrade rings & supply pad icons
+    // Animate Checkpoint Mini Upgrade rings, buttons & Zone Laser Barrier Gates!
     for (let i = 0; i < this.checkpointMiniAnvilRings.length; i++) {
       this.checkpointMiniAnvilRings[i].rotation.y = time * (1.8 + (i % 2) * 0.6);
+    }
+
+    for (const btn of this.physicalButtons) {
+      if (btn.pressAnim > 0) {
+        btn.pressAnim = Math.max(0, btn.pressAnim - dt);
+        const p = Math.sin((btn.pressAnim / 0.26) * Math.PI);
+        btn.capMesh.position.y = btn.baseY - p * 0.14;
+        btn.capMesh.scale.set(1 + p * 0.12, 1 - p * 0.22, 1 + p * 0.12);
+      } else {
+        btn.capMesh.position.y = btn.baseY;
+        btn.capMesh.scale.set(1, 1, 1);
+      }
+    }
+
+    for (const gate of this.zoneGates) {
+      if (!gate.unlocked) {
+        const pulse = 0.85 + Math.sin(time * 8 + gate.zoneIndex) * 0.15;
+        gate.laserGroup.scale.y = pulse;
+      } else if (gate.shatterTimer > 0) {
+        gate.shatterTimer = Math.max(0, gate.shatterTimer - dt);
+      }
+      gate.signMesh.position.y = 6.2 + Math.sin(time * 2.2 + gate.zoneIndex) * 0.18;
     }
 
     // Summit Boss Portal is ALWAYS OPEN & BLAZING once you reach the mountain top!

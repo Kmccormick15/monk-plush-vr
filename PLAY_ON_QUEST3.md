@@ -50,15 +50,16 @@ npm run play
 ### 🥽 Meta Quest 3 VR Controls
 | Action | Control |
 |---|---|
-| **Move / Run / Climb (Gorilla-Tag!)** | Push & slap the ground, ramps, rock walls, or bouncy mushrooms with your **Monk Plush palms**! |
-| **Comfort Walk / Snap Turn** | **Left Thumbstick** walk (optional) • **Right Thumbstick** crisp 30° snap turn |
-| **Shoot Weapon / Plane Cannons / Gatling** | **Right Trigger** (aim effortlessly with your built-in VR Laser Sight!) |
+| **Move / Run / Climb (Standing Gorilla-Tag!)** | Lower your arms naturally while standing and push/slap the ground, ramps, walls, or bounce mushrooms with your **Monk Plush palms**! |
+| **Walk / Jump / Snap Turn** | **Left Thumbstick** move • **A / X Button** jump • **Right Thumbstick** crisp 35° snap turn |
+| **Shoot Weapon / Plane Cannons / Gatling** | **Right or Left Trigger** (built-in VR Laser Sight + automatic seamless reload!) |
 | **Plane Afterburner Boost** | **Left Trigger** while flying! |
-| **Throw Cartoon Grenade / Drop Sky Bomb** | **A / X Button** (swing your arm as you press!) |
-| **Throw Smoke Bomb (Blinds Enemies!)** | **B / Y Button** |
-| **Interact / Shop / Upgrade / Launch Cannon / Board Plane / Sit in Gatling** | **Grip Button** when near a station, cannon, plane, turret, or crystal bin |
-| **Pet & Help Your 3-Legged Boxer Buddy** | Reach out and **pat Buddy's head/back** with your Monk Plush palm (or press **Grip** nearby) to heal him, shower hearts, & trigger **Super Good Boy Mode!** |
-| **Check Wrist HUD** | Glance down at your **Left Monk Plush Wrist** for HP, Boxer Buddy HP, Crystals, Combo Streak, Level 1–100, and 3-Copy Upgrade Badges! |
+| **Throw Cartoon Grenade / Drop Sky Bomb** | **Right B Button** |
+| **Throw Smoke Bomb (Blinds Enemies!)** | **Left Y Button** |
+| **Buy Shop Items / Upgrade Gun (Zero Menus!)** | **SLAP, SHOOT, or GRIP** the giant 3D glowing arcade buttons on the Shop counter or Upgrade Pedestal! |
+| **Enter Any Portal** | Just **WALK or JUMP straight in**! |
+| **Pet & Help Scout (Your 3-Legged Boxer!)** | Reach out and **pat Scout's head/back** with your Monk Plush palm (or press **Grip** nearby) to heal him to 100%, shower hearts, & unleash **Super Scout Mode!** |
+| **Check Wrist Display** | Glance at your **Left Monk Plush Wrist** for 3 giant visual bars: **❤️ HP**, **💎 Crystals + 🔫 Ammo**, and **🐾 Scout HP**! |
 
 ### 🖥️ Desktop Preview Controls (Keyboard & Mouse)
 | Action | Control |
@@ -69,7 +70,7 @@ npm run play
 | **Throw Grenade / Drop Sky Bomb** | `G` or `Right Click` |
 | **Throw Smoke Bomb** | `Q` |
 | **Interact / Launch Cannon / Board Plane / Sit in Gatling / Exit** | `E` |
-| **Pet & Help Your 3-Legged Boxer Buddy** | `F` (or `E` nearby) — heals Buddy to 100%, boosts his power 2× & gives you +15 HP! |
+| **Pet & Help Scout (Your 3-Legged Boxer!)** | `F` (or `E` nearby) — heals Scout to 100%, boosts his power 2× & gives you +15 HP! |
 | **Open Shop / Upgrade Station** | `B` (Shop) or `U` (Upgrade Station) |
 | **Toggle Arcade Music** | `M` |
 | **Switch Weapons** | `1` – `5` |
@@ -79,10 +80,10 @@ npm run play
 
 ## 🎉 Playground Toys & Epic Modes (V2 Operation Epiphany!)
 
-0. **🐾 Your Three-Legged Boxer Dog Sidekick (Buddy!)**
-   - Your loyal white-and-chestnut Boxer buddy (missing his front-right leg, rocking his signature red collar & golden star tag!) bounds everywhere with you on his awesome tripod gallop!
+0. **🐾 Scout — Your Three-Legged Boxer Sidekick!**
+   - Your loyal white-and-chestnut Boxer **Scout** (missing his front-right leg, rocking his signature red collar & golden star tag!) bounds everywhere with you on his awesome tripod gallop!
    - **He Helps You**: Guards you from Plush-Zombies & Sky War bots with fearless pounces, fetches nearby crystals & loot drops, and boops the Beach Ball around Mountain Hub!
-   - **You Help Him**: When enemies bonk Buddy and his HP gets low (or he gets dizzy with cartoon stars), rush over and **pet him with your VR palm** (or press `F` / `E` on Desktop) — or buy him a **🦴 Boxer Super-Bone** in the Shop — to heal him to 100%, burst floating pink Hearts (`❤️`), trigger **Super Good Boy Mode (2× Power!)**, and earn a `+15 HP` Buddy Boost!
+   - **You Help Him**: When enemies bonk Scout and his HP gets low (or he gets dizzy with cartoon stars), rush over and **pet him with your VR palm** (or press `F` / `E` on Desktop) — or slap/shoot **`🦴 SCOUT BONE`** on the Shop counter — to heal him to 100%, burst floating pink Hearts (`❤️`), unleash **Super Scout Mode (2× Power!)**, and earn a `+15 HP` Boost!
 
 1. **🏔️ Crystal Mountain Safe Zone Playground**
    - **Live Safe Zone Mirror**: Wave your Monk Plush arms and tilt your head — your reflection mirrors you in real time!

@@ -232,188 +232,110 @@ export class VRHud {
     const w = this.wristCanvas.width;
     const h = this.wristCanvas.height;
 
-    // Background
+    // Clean dark rounded backdrop
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, 0, w, h);
 
-    // Header strip
-    const headerGrad = ctx.createLinearGradient(0, 0, w, 0);
-    headerGrad.addColorStop(0, '#1e3a8a');
-    headerGrad.addColorStop(1, '#0284c7');
-    ctx.fillStyle = headerGrad;
-    ctx.fillRect(0, 0, w, 54);
-
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left';
-    ctx.font = '900 24px "Fredoka", system-ui, sans-serif';
-    ctx.fillStyle = '#ffeb3b';
-    ctx.fillText(`LV ${snap.level}/100`, 18, 28);
-
-    if (this.comboCount >= 2) {
-      ctx.textAlign = 'center';
-      ctx.font = '900 22px "Fredoka", system-ui, sans-serif';
-      ctx.fillStyle = this.comboCount >= 5 ? '#76ff03' : '#ffab40';
-      ctx.fillText(`🔥 x${this.comboCount} STREAK!`, w / 2, 28);
-    }
-
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#7ef9ff';
-    ctx.fillText(`💎 ${snap.crystals}`, w - 18, 28);
-
-    // HP Bar
+    // 1. GIANT PLAYER HP BAR (top)
     const hpPct = Math.max(0, Math.min(1, snap.hp / Math.max(1, snap.maxHp)));
-    drawRoundedRect(ctx, 18, 68, w - 36, 36, 12);
+    drawRoundedRect(ctx, 18, 18, w - 36, 74, 18);
     ctx.fillStyle = '#1e293b';
     ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = hpPct > 0.3 ? '#38bdf8' : '#ff5252';
     ctx.stroke();
 
     if (hpPct > 0) {
-      drawRoundedRect(ctx, 22, 72, (w - 44) * hpPct, 28, 9);
+      drawRoundedRect(ctx, 24, 24, (w - 48) * hpPct, 62, 13);
       ctx.fillStyle = hpPct > 0.5 ? '#00e676' : hpPct > 0.25 ? '#ffca28' : '#ff5252';
       ctx.fill();
     }
+    ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
-    ctx.font = '800 20px "Fredoka", system-ui, sans-serif';
+    ctx.font = '900 36px "Fredoka", system-ui, sans-serif';
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = '#0f172a';
+    const hpLabel = `❤️ ${Math.ceil(snap.hp)}`;
+    ctx.strokeText(hpLabel, w / 2, 56);
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(`HP ${Math.ceil(snap.hp)} / ${snap.maxHp}`, w / 2, 87);
+    ctx.fillText(hpLabel, w / 2, 56);
 
-    // Active Weapon & Ammo
-    drawRoundedRect(ctx, 18, 118, w - 36, 98, 16);
-    ctx.fillStyle = 'rgba(30, 41, 59, 0.9)';
+    // 2. GIANT CRYSTALS + GIANT CLEAN AMMO (middle)
+    // Left tile: Crystals
+    drawRoundedRect(ctx, 18, 108, 228, 104, 18);
+    ctx.fillStyle = '#16243d';
     ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = snap.hasGatlingBonus ? '#ffd54f' : '#38bdf8';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#00e5ff';
     ctx.stroke();
 
-    ctx.textAlign = 'left';
-    ctx.font = '800 24px "Fredoka", system-ui, sans-serif';
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(snap.weaponName, 32, 146, w - 160);
+    ctx.textAlign = 'center';
+    ctx.font = '900 44px "Fredoka", system-ui, sans-serif';
+    ctx.fillStyle = '#7ef9ff';
+    ctx.fillText(`💎 ${snap.crystals}`, 132, 154, 210);
+    if (this.comboCount >= 2) {
+      ctx.font = '900 22px "Fredoka", system-ui, sans-serif';
+      ctx.fillStyle = '#ffca28';
+      ctx.fillText(`🔥 x${this.comboCount}`, 132, 194);
+    } else if (snap.mode === 'skywar') {
+      ctx.font = '900 22px "Fredoka", system-ui, sans-serif';
+      ctx.fillStyle = '#ffeb3b';
+      ctx.fillText(`R ${snap.redScore} - ${snap.blueScore} B`, 132, 194);
+    }
 
-    ctx.textAlign = 'right';
-    ctx.font = '800 22px "Fredoka", system-ui, sans-serif';
+    // Right tile: Single Clean Ammo + 3-Copy Stars
+    drawRoundedRect(ctx, 266, 108, 228, 104, 18);
+    ctx.fillStyle = '#16243d';
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#ffca28';
+    ctx.stroke();
+
+    const cleanAmmo =
+      snap.activeWeapon === 'acorn_pistol'
+        ? '∞'
+        : String(Math.max(0, snap.shells + snap.ammoInMag));
+    ctx.font = '900 46px "Fredoka", system-ui, sans-serif';
     ctx.fillStyle = '#ffeb3b';
-    ctx.fillText(`${snap.ammoInMag}/${snap.magSize} | ${snap.shells}`, w - 32, 146);
+    ctx.fillText(`🔫 ${cleanAmmo}`, 380, 152, 210);
 
-    // 3-Copy Upgrade Badges
-    ctx.textAlign = 'left';
-    ctx.font = '700 17px "Fredoka", system-ui, sans-serif';
-    ctx.fillStyle = '#cbd5e1';
-    ctx.fillText('UPGRADE COPIES:', 32, 188);
-
-    for (let i = 0; i < 3; i++) {
-      const active = i < snap.upgradedGunCopies;
-      const bx = 205 + i * 54;
-      const by = 171;
-      drawRoundedRect(ctx, bx, by, 44, 32, 8);
-      ctx.fillStyle = active
-        ? snap.killsWithCurrentCopy > 0
-          ? '#00e676'
-          : '#ffca28'
-        : '#1e293b';
-      ctx.fill();
-      ctx.lineWidth = 2.5;
-      ctx.strokeStyle = active ? '#ffffff' : '#475569';
-      ctx.stroke();
-
-      ctx.textAlign = 'center';
-      ctx.font = '800 18px "Fredoka", system-ui, sans-serif';
-      ctx.fillStyle = active ? '#0f172a' : '#64748b';
-      ctx.fillText(active ? '★' : '·', bx + 22, by + 17);
+    if (snap.upgradedGunCopies > 0) {
+      ctx.font = '900 24px "Fredoka", system-ui, sans-serif';
+      ctx.fillStyle = snap.killsWithCurrentCopy > 0 ? '#69f0ae' : '#ffab40';
+      ctx.fillText('★'.repeat(snap.upgradedGunCopies), 380, 193);
     }
 
-    if (snap.upgradedGunCopies > 0 && snap.killsWithCurrentCopy === 0) {
-      ctx.textAlign = 'right';
-      ctx.font = '800 16px "Fredoka", system-ui, sans-serif';
-      ctx.fillStyle = '#ff8a80';
-      ctx.fillText('GET 1 KILL!', w - 30, 188);
-    } else if (snap.upgradedGunCopies > 0) {
-      ctx.textAlign = 'right';
-      ctx.font = '800 16px "Fredoka", system-ui, sans-serif';
-      ctx.fillStyle = '#69f0ae';
-      ctx.fillText(`T${snap.weaponTier} SAFE`, w - 30, 188);
-    } else if (snap.weaponTier > 1) {
-      ctx.textAlign = 'right';
-      ctx.font = '800 16px "Fredoka", system-ui, sans-serif';
-      ctx.fillStyle = '#69f0ae';
-      ctx.fillText('UNLOCKED', w - 30, 188);
-    }
+    // 3. GIANT SCOUT HP BAR (bottom)
+    const scout = snap.buddy;
+    const sPct = scout ? Math.max(0, Math.min(1, scout.hp / Math.max(1, scout.maxHp))) : 1;
+    const needsHelp = scout && (scout.state === 'needs_help' || scout.state === 'dizzy');
+    const isSuper = scout && (scout.state === 'super_boost' || scout.boostTimer > 0);
 
-    // Bottom Row: Throwables + Mode Score / Boss
-    drawRoundedRect(ctx, 18, 228, w - 36, 76, 14);
+    drawRoundedRect(ctx, 18, 228, w - 36, 74, 18);
     ctx.fillStyle = '#1e293b';
     ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = needsHelp ? '#ff5252' : isSuper ? '#ffd54f' : '#38bdf8';
+    ctx.stroke();
 
-    ctx.textAlign = 'left';
-    ctx.font = '800 22px "Fredoka", system-ui, sans-serif';
-    ctx.fillStyle = '#ffab40';
-    ctx.fillText(`💣 ${snap.grenades}`, 34, 255);
-    ctx.fillStyle = '#80deea';
-    ctx.fillText(`💨 ${snap.smokeBombs}`, 130, 255);
-
-    ctx.textAlign = 'right';
-    if (snap.mode === 'skywar') {
-      ctx.fillStyle = '#ff5252';
-      ctx.fillText(`RED ${snap.redScore}`, w - 135, 255);
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillText('vs', w - 98, 255);
-      ctx.fillStyle = '#40c4ff';
-      ctx.fillText(`BLU ${snap.blueScore}`, w - 30, 255);
-    } else if (snap.bossActive) {
-      const bossPct = Math.round((snap.bossHp / Math.max(1, snap.bossMaxHp)) * 100);
-      ctx.fillStyle = '#ea80fc';
-      ctx.fillText(`👑 TITAN ${bossPct}%`, w - 30, 255);
-    } else if (snap.mode === 'zombies') {
-      ctx.fillStyle = '#76ff03';
-      ctx.fillText(`WAVE ${snap.waveNumber} | KO ${snap.kills}`, w - 30, 255);
-    } else {
-      ctx.fillStyle = snap.inSafeZone ? '#69f0ae' : '#ffca28';
-      ctx.fillText(
-        snap.inSafeZone ? 'SAFE ZONE' : `CP ${snap.checkpointLevel} | KO ${snap.kills}`,
-        w - 30,
-        255
-      );
+    if (sPct > 0) {
+      drawRoundedRect(ctx, 24, 234, (w - 48) * sPct, 62, 13);
+      ctx.fillStyle = needsHelp ? '#ff1744' : isSuper ? '#ffca28' : '#38bdf8';
+      ctx.fill();
     }
 
-    // Status sub-line (shows Boxer Buddy status when active!)
     ctx.textAlign = 'center';
-    ctx.font = '800 16px "Fredoka", system-ui, sans-serif';
-    if (snap.buddy && (snap.buddy.state === 'needs_help' || snap.buddy.state === 'dizzy')) {
-      ctx.fillStyle = '#ff8a80';
-      ctx.fillText(
-        `🐾 BUDDY NEEDS HELP (${Math.ceil(snap.buddy.hp)}%) — PET HIM!`,
-        w / 2,
-        288,
-        w - 40
-      );
-    } else if (snap.buddy && (snap.buddy.state === 'super_boost' || snap.buddy.boostTimer > 0)) {
-      ctx.fillStyle = '#ffd54f';
-      ctx.fillText(
-        `🐾⚡ SUPER GOOD BOY! (${Math.ceil(snap.buddy.boostTimer)}s) • HP ${Math.ceil(snap.buddy.hp)}%`,
-        w / 2,
-        288,
-        w - 40
-      );
-    } else if (snap.inPlane) {
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillText('✈️ PLANE: TRIG=FIRE  STICK=STEER  GRIP=BAIL', w / 2, 288, w - 48);
-    } else if (snap.inTurret) {
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillText('🔫 GATLING TURRET: TRIG=SPRAY  GRIP=EXIT', w / 2, 288, w - 48);
-    } else if (snap.buddy) {
-      ctx.fillStyle = '#7ef9ff';
-      ctx.fillText(
-        `🐾 BUDDY ${Math.ceil(snap.buddy.hp)}% (${snap.buddy.state.toUpperCase()}) • PAT HEAD TO BOOST`,
-        w / 2,
-        288,
-        w - 40
-      );
-    } else {
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillText('A: GRENADE  •  B: SMOKE  •  GRIP: INTERACT', w / 2, 288, w - 48);
-    }
+    ctx.font = '900 32px "Fredoka", system-ui, sans-serif';
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = '#0f172a';
+    const scoutText = needsHelp
+      ? '❤️ PET SCOUT!'
+      : isSuper
+        ? `⚡ SUPER SCOUT!`
+        : `🐾 SCOUT ${Math.ceil(scout?.hp ?? 100)}`;
+    ctx.strokeText(scoutText, w / 2, 266, w - 60);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(scoutText, w / 2, 266, w - 60);
 
     this.wristTex.needsUpdate = true;
   }

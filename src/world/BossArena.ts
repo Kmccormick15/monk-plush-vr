@@ -186,8 +186,8 @@ export class BossArena {
       new THREE.BoxGeometry(12.2, 2.5, 0.3),
       new THREE.MeshBasicMaterial({
         map: makeSignTexture(
-          'VOID CROWN ARENA — LEVEL 100',
-          'DODGE SHOCKWAVES ON BOUNCE PADS • SHATTER TITAN CRYSTALS!',
+          'CRYSTAL TITAN',
+          'SHOOT CRYSTALS!',
           {
             bg: '#240942',
             border: '#ffd54f',
@@ -422,7 +422,7 @@ export class BossArena {
     const retSign = new THREE.Mesh(
       new THREE.BoxGeometry(4.4, 1.05, 0.18),
       new THREE.MeshBasicMaterial({
-        map: makeSignTexture('RETURN TO MOUNTAIN HUB', 'EXIT BOSS ARENA', {
+        map: makeSignTexture('BACK TO HUB', 'WALK IN!', {
           bg: '#004d40',
           border: '#00e5ff',
           titleColor: '#ffffff',

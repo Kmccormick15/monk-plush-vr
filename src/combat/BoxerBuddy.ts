@@ -176,7 +176,7 @@ export class BoxerBuddy {
     }
     this.rig.heartAnchor.add(this.dizzyStarsGroup);
 
-    this.redrawBadge('🐾 BUDDY', '#7ef9ff', '#16243d');
+    this.redrawBadge('🐾 SCOUT', '#7ef9ff', '#16243d');
   }
 
   private redrawBadge(text: string, textColor: string, bgColor: string): void {
@@ -218,26 +218,26 @@ export class BoxerBuddy {
 
     if (this.boostTimer > 0) {
       this.hpBarFillMat.color.setHex(0xffd700);
-      this.redrawBadge('⚡ SUPER GOOD BOY!', '#ffeb3b', '#422800');
+      this.redrawBadge('⚡ SUPER SCOUT!', '#ffeb3b', '#422800');
     } else if (this.state === 'dizzy' || this.hp <= 35) {
       this.hpBarFillMat.color.setHex(0xff1744);
-      this.redrawBadge('❤️ PET TO HELP!', '#ff80ab', '#4a0d24');
+      this.redrawBadge('❤️ PET SCOUT!', '#ff80ab', '#4a0d24');
     } else if (this.hp <= 60) {
       this.hpBarFillMat.color.setHex(0xffb300);
       this.redrawBadge(
-        this.state === 'guarding' ? '🛡️ GUARDING!' : '🐾 BUDDY',
+        this.state === 'guarding' ? '🛡️ SCOUT!' : '🐾 SCOUT',
         '#ffe082',
         '#3a2408'
       );
     } else if (this.state === 'fetching') {
       this.hpBarFillMat.color.setHex(0x00e5ff);
-      this.redrawBadge('🦴 FETCHING!', '#80deea', '#0e2c3a');
+      this.redrawBadge('🦴 SCOUT!', '#80deea', '#0e2c3a');
     } else if (this.state === 'guarding') {
       this.hpBarFillMat.color.setHex(0x76ff03);
-      this.redrawBadge('🛡️ GUARDING!', '#b2ff59', '#173310');
+      this.redrawBadge('🛡️ SCOUT!', '#b2ff59', '#173310');
     } else {
       this.hpBarFillMat.color.setHex(0x00e676);
-      this.redrawBadge('🐾 BUDDY', '#7ef9ff', '#16243d');
+      this.redrawBadge('🐾 SCOUT', '#7ef9ff', '#16243d');
     }
   }
 
@@ -273,10 +273,8 @@ export class BoxerBuddy {
       id: 'boxer_buddy',
       kind: 'loot',
       position: this.position.clone().add(new THREE.Vector3(0, 0.8, 0)),
-      radius: 2.8,
-      label: needsHelp
-        ? '❤️ PET / HELP BOXER BUDDY! [F / GRIP]'
-        : '🐾 PET BOXER BUDDY [F / GRIP]',
+      radius: 3.1,
+      label: needsHelp ? '❤️ PET SCOUT!' : '🐾 PET SCOUT',
       payload: { isBuddyPet: true }
     };
   }
@@ -336,10 +334,7 @@ export class BoxerBuddy {
       if (this.needsHelpAlertCooldown <= 0) {
         this.needsHelpAlertCooldown = 5.0;
         this.callbacks.onNeedsHelp?.('dizzy');
-        this.callbacks.onNotify?.(
-          '🐾 BOXER BUDDY IS DIZZY! Rush over & pet him (or press F) to revive!',
-          'warn'
-        );
+        this.callbacks.onNotify?.('❤️ PET SCOUT!', 'warn');
       }
     } else if (this.hp <= 35) {
       this.state = 'needs_help';
@@ -347,10 +342,7 @@ export class BoxerBuddy {
         this.needsHelpAlertCooldown = 6.0;
         this.callbacks.onWhimper?.(this.position.clone());
         this.callbacks.onNeedsHelp?.('needs_help');
-        this.callbacks.onNotify?.(
-          '🐾 YOUR BOXER BUDDY NEEDS HELP! Pet him or press F!',
-          'warn'
-        );
+        this.callbacks.onNotify?.('🐾 SCOUT NEEDS HELP!', 'warn');
       }
     }
 
@@ -363,6 +355,7 @@ export class BoxerBuddy {
    * AND grants the player a heartwarming +15 HP Buddy Boost!
    */
   public petAndHelp(playerState: PlayerState, isSuperBone = false): boolean {
+    if (!Number.isFinite(this.petCooldown)) this.petCooldown = 0;
     const needsRescue = this.state === 'dizzy' || this.hp < this.maxHp;
     if (!isSuperBone && !needsRescue && this.petCooldown > 0) {
       return false;
@@ -376,10 +369,10 @@ export class BoxerBuddy {
     this.state = 'super_boost';
     this.dizzyStarsGroup.visible = false;
     this.rig.setSuperAura(true);
-    this.petCooldown = 1.2;
+    this.petCooldown = 0.85;
     this.happyJumpTimer = 0.55;
 
-    // Heartwarming +15 HP Buddy Boost for Nolan! (8s cooldown so spamming doesn't make infinite HP)
+    // Heartwarming +15 HP Scout Boost for Nolan!
     let playerHealed = false;
     if (this.playerHealCooldown <= 0 || isSuperBone || wasDizzy) {
       if (playerState.hp < playerState.maxHp) {
@@ -389,25 +382,23 @@ export class BoxerBuddy {
       this.playerHealCooldown = 8.0;
     }
 
-    // Burst floating pink/red cartoon Hearts right above Buddy's head!
+    // Burst floating pink/red cartoon Hearts right above Scout's head!
     this.rig.group.updateMatrixWorld(true);
     this.rig.heartAnchor.getWorldPosition(this.heartWorldPos);
     this.vfx.spawnHearts(this.heartWorldPos, isSuperBone ? 14 : 10);
     this.vfx.spawnShockwave(this.position, 0xffd700, 3.2, 0.45);
 
     const popText = isSuperBone
-      ? '🦴 SUPER BONE! 20s BOOST!'
+      ? '🦴 SUPER SCOUT!'
       : wasDizzy
-      ? '❤️ REVIVED! SUPER GOOD BOY!'
-      : wasHurt
-      ? '❤️ BUDDY HEALED! +15 HP!'
-      : playerHealed
-      ? '❤️ SUPER GOOD BOY! +15 HP!'
-      : '❤️ SUPER GOOD BOY!';
+      ? '❤️ SCOUT REVIVED!'
+      : wasHurt || playerHealed
+      ? '❤️ +15 HP SCOUT!'
+      : '⚡ SUPER SCOUT!';
 
     this.vfx.spawnComicPop(
       this.heartWorldPos.clone().add(new THREE.Vector3(0, 0.5, 0)),
-      isSuperBone ? 'SUPER BONE!' : 'GOOD BOY!',
+      isSuperBone ? 'SUPER BONE!' : 'SUPER SCOUT!',
       '#ffeb3b',
       1.15
     );
@@ -421,11 +412,7 @@ export class BoxerBuddy {
     this.callbacks.onHappyBark?.(this.position.clone());
     this.callbacks.onPetted?.(playerHealed, isSuperBone);
     this.callbacks.onNotify?.(
-      isSuperBone
-        ? '🦴 Boxer Super-Bone! 100% HP & 20s SUPER GOOD BOY MODE!'
-        : wasDizzy || wasHurt
-        ? '❤️ You helped Boxer Buddy! 100% HP + SUPER GOOD BOY MODE (2x Power)!'
-        : '❤️ Good Boy! SUPER GOOD BOY MODE active (+2x Guard Power)!',
+      isSuperBone ? '🦴 SUPER SCOUT!' : wasDizzy ? '❤️ SCOUT REVIVED!' : '⚡ SUPER SCOUT!',
       'good'
     );
 
@@ -434,8 +421,7 @@ export class BoxerBuddy {
   }
 
   /**
-   * VR Physical Palm Petting! Reaching out with EITHER Monk Plush palm to gently pat Buddy's head/back
-   * automatically pets, heals, and boosts him!
+   * VR Physical Palm Petting! Generous 1.15m radius around Scout's head/back — NEVER blocked!
    */
   public checkPalmPet(
     palmPositions: THREE.Vector3[],
@@ -444,11 +430,11 @@ export class BoxerBuddy {
     if (!this.visible || palmPositions.length === 0) return false;
     const headBackPos = this.tmpVec.set(
       this.position.x + Math.sin(this.yaw) * 0.22,
-      this.position.y + 0.78,
+      this.position.y + 0.72,
       this.position.z + Math.cos(this.yaw) * 0.22
     );
     for (const palm of palmPositions) {
-      if (palm.distanceTo(headBackPos) <= 0.88) {
+      if (palm.distanceTo(headBackPos) <= 1.15) {
         return this.petAndHelp(playerState, false);
       }
     }
@@ -663,7 +649,7 @@ export class BoxerBuddy {
         this.callbacks.onHappyBark?.(this.position.clone());
         this.vfx.spawnPopup(
           this.position.clone().add(new THREE.Vector3(0, 1.5, 0)),
-          '🦴 FETCHED FOR YOU!',
+          '🦴 SCOUT FETCHED!',
           '#80deea',
           0.95
         );
@@ -715,7 +701,7 @@ export class BoxerBuddy {
           this.vfx.spawnHitSparks(hitPos, this.boostTimer > 0 ? 0xffd700 : 0xffab40, 10);
           this.vfx.spawnComicPop(
             hitPos.clone().add(new THREE.Vector3(0, 1.25, 0)),
-            this.boostTimer > 0 ? 'SUPER BITE!' : 'GOOD BOY!',
+            this.boostTimer > 0 ? 'SUPER SCOUT!' : 'GO SCOUT!',
             '#ffeb3b',
             1.0
           );

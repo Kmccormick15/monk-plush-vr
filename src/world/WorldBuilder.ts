@@ -251,7 +251,7 @@ export class WorldBuilder {
     if (this.activeMode === 'hub' || this.activeMode === 'adventure') {
       return [
         ...this.hub.colliders,
-        ...this.adventure.adventureColliders,
+        ...this.adventure.getActiveAdventureColliders(),
         ...this.externalColliders
       ];
     }
@@ -262,6 +262,68 @@ export class WorldBuilder {
       return [...this.bossArena.colliders, ...this.externalColliders];
     }
     return this.externalColliders.slice();
+  }
+
+  /**
+   * Updates Zone 1, 2, or 3 Laser Barrier Gate counter & lock state.
+   * Immediately refreshes CollisionWorld whenever a gate unlocks or relocks!
+   */
+  public setZoneGateState(
+    zoneIndex: 1 | 2 | 3,
+    remainingZombies: number,
+    unlocked: boolean
+  ): void {
+    const lockChanged = this.adventure.setZoneGateState(
+      zoneIndex,
+      remainingZombies,
+      unlocked
+    );
+    if (lockChanged && (this.activeMode === 'hub' || this.activeMode === 'adventure')) {
+      this.rebuildActiveColliders();
+    }
+  }
+
+  public getGateStates(): {
+    zone1Open: boolean;
+    zone2Open: boolean;
+    zone3Open: boolean;
+    zone1Remaining: number;
+    zone2Remaining: number;
+    zone3Remaining: number;
+  } {
+    const g1 = this.adventure.zoneGates[0];
+    const g2 = this.adventure.zoneGates[1];
+    const g3 = this.adventure.zoneGates[2];
+    return {
+      zone1Open: g1 ? g1.unlocked : true,
+      zone2Open: g2 ? g2.unlocked : true,
+      zone3Open: g3 ? g3.unlocked : true,
+      zone1Remaining: g1 ? g1.remaining : 0,
+      zone2Remaining: g2 ? g2.remaining : 0,
+      zone3Remaining: g3 ? g3.remaining : 0
+    };
+  }
+
+  /**
+   * Returns spawn points strictly inside Zone 1, Zone 2, or Zone 3 (in front of that zone's Gate).
+   */
+  public getZoneZombieSpawnPoints(zoneIndex: 1 | 2 | 3): THREE.Vector3[] {
+    const all = this.adventure.adventureZombieSpawns;
+    if (zoneIndex === 1) return all.slice(0, 8).map((v) => v.clone());
+    if (zoneIndex === 2) return all.slice(8, 16).map((v) => v.clone());
+    return all.slice(16).map((v) => v.clone());
+  }
+
+  public setOnPhysicalPadHit(
+    cb: (padId: string, pos: THREE.Vector3) => void
+  ): void {
+    this.hub.setOnPhysicalPadHit(cb);
+    this.adventure.setOnPhysicalPadHit(cb);
+  }
+
+  public pressPhysicalButton(padId: string): void {
+    this.hub.pressButton(padId);
+    this.adventure.pressButton(padId);
   }
 
   private getActiveCrystalNodes(): CrystalNode[] {
@@ -298,7 +360,10 @@ export class WorldBuilder {
 
   public getDamageTargets(): DamageTarget[] {
     if (this.activeMode === 'hub' || this.activeMode === 'adventure') {
-      return this.hub.getDamageTargets();
+      return [
+        ...this.hub.getDamageTargets(),
+        ...this.adventure.getAdventureDamageTargets()
+      ];
     }
     return [];
   }
