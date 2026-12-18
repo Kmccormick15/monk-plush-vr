@@ -1,0 +1,22 @@
+{
+  "name": "monk-plush-vr",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "MONK PLUSH VR — Nolan's Arena: Cartoonish Meta Quest 3 WebXR & Desktop 3D Gorilla-Tag Action Arena",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc && vite build",
+    "preview": "vite preview --host",
+    "play": "node scripts/serve-quest.mjs",
+    "deploy": "npm run build && node scripts/deploy-gh-pages.mjs"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.170.0",
+    "typescript": "^5.6.3",
+    "vite": "^6.0.3"
+  }
+}

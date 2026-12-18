@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Local self-signed TLS certs (NEVER commit)
+.certs/
+
+# Environment & secrets
+.env
+.env.*
+
+# OS & logs
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
