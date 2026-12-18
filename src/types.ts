@@ -376,6 +376,22 @@ export interface SmokeCloud {
   maxDuration: number;
 }
 
+export type BuddyState =
+  | 'following'
+  | 'guarding'
+  | 'fetching'
+  | 'needs_help'
+  | 'dizzy'
+  | 'super_boost';
+
+export interface BuddySnapshot {
+  hp: number;
+  maxHp: number;
+  state: BuddyState;
+  boostTimer: number;
+  distanceToPlayer: number;
+}
+
 export interface HudSnapshot {
   mode: GameMode;
   hp: number;
@@ -414,6 +430,7 @@ export interface HudSnapshot {
   isVR: boolean;
   planeSpeed?: number;
   planeAltitude?: number;
+  buddy?: BuddySnapshot;
 }
 
 export type VehicleMode = 'none' | 'plane' | 'turret';
@@ -453,6 +470,7 @@ export interface InputState {
   smokeJustPressed: boolean;
   interactJustPressed: boolean;
   interactHeld?: boolean;
+  petPressed?: boolean;
   exitVehicleJustPressed: boolean;
   weaponSlotJustPressed: number | null;
   throttle: number;

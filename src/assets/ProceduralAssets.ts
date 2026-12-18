@@ -32,6 +32,23 @@ export interface VRPlushArmRig {
   applySkin: (skin: SkinDef) => void;
 }
 
+export interface BoxerBuddyRig {
+  group: THREE.Group;
+  body: THREE.Group;
+  head: THREE.Group;
+  leftEar: THREE.Group;
+  rightEar: THREE.Group;
+  tongue: THREE.Mesh;
+  tail: THREE.Group;
+  frontLeftLeg: THREE.Group;
+  backLeftLeg: THREE.Group;
+  backRightLeg: THREE.Group;
+  auraRing: THREE.Mesh;
+  heartAnchor: THREE.Group;
+  blink: (timeSeconds: number) => void;
+  setSuperAura: (active: boolean) => void;
+}
+
 const textureCache = new Map<string, THREE.CanvasTexture>();
 
 function makeCanvas(width: number, height: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -1299,5 +1316,413 @@ export function createVRPlushArm(skinIdOrDef: string | SkinDef, side: 'left' | '
     bellyMaterial,
     accentMaterial,
     applySkin
+  };
+}
+
+/**
+ * Builds an adorable, unmistakable cartoonish THREE-LEGGED BOXER DOG sidekick
+ * faithfully matched to Kevin & Nolan's real white-and-chestnut Boxer!
+ * - Local forward axis: +Z (so `group.lookAt(target)` points his face directly at the target!)
+ * - Dog's LEFT = +X, Dog's RIGHT = -X.
+ * - Real-dog markings:
+ *   - Bright cream-white coat across head, neck, chest, rosy-freckled belly, and all 3 legs
+ *   - Rich chestnut-brown saddle blanket sweeping across his back & upper flanks
+ *   - Dog's RIGHT eye & temple (-X): LARGE chestnut-brown patch + CHESTNUT-BROWN floppy right ear
+ *   - Dog's LEFT eye (+X): smaller distinct chestnut-brown oval eye/brow patch + PURE WHITE left ear (pink inner)
+ *   - Soft pinkish-white boxy Boxer snout/jowls with shiny black nose & cute lip spots
+ *   - Sharp RED collar with black buckle & shiny golden star tag
+ *   - MISSING FRONT RIGHT LEG (-X, +Z): smooth, clean rounded white shoulder contour with NO leg!
+ *   - Present legs: frontLeftLeg (+X, +Z), backLeftLeg (+X, -Z), backRightLeg (-X, -Z) — all sleek WHITE!
+ */
+export function createBoxerBuddyMesh(): BoxerBuddyRig {
+  const group = new THREE.Group();
+  group.name = 'BoxerBuddy';
+
+  const body = new THREE.Group();
+  group.add(body);
+
+  // Photo-matched white-and-chestnut Boxer materials
+  const whiteCoatMat = createPlushMaterial(0xf6f2ec, 0x000000, true);
+  const rosyChestMat = new THREE.MeshLambertMaterial({ color: 0xf4e3dd });
+  const chestnutMat = createPlushMaterial(0x8e4920, 0x000000, true);
+  const patchDarkMat = new THREE.MeshLambertMaterial({ color: 0x753816 });
+  const freckleMat = new THREE.MeshLambertMaterial({ color: 0x5c3a28 });
+  const snoutPinkMat = new THREE.MeshLambertMaterial({ color: 0xf3d8d4 });
+  const innerEarPinkMat = new THREE.MeshLambertMaterial({ color: 0xf2c6c2 });
+  const lipSpotMat = new THREE.MeshLambertMaterial({ color: 0x221d1b });
+  const noseMat = new THREE.MeshPhongMaterial({
+    color: 0x1b1918,
+    shininess: 115,
+    specular: 0x999999
+  });
+  const eyeWhiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const eyeDarkMat = new THREE.MeshPhongMaterial({
+    color: 0x1d120c,
+    shininess: 100,
+    specular: 0xffffff
+  });
+  const tongueMat = new THREE.MeshLambertMaterial({
+    color: 0xff6b8a,
+    emissive: 0x44101a,
+    emissiveIntensity: 0.25
+  });
+  const redCollarMat = new THREE.MeshLambertMaterial({
+    color: 0xd62828,
+    emissive: 0x4a0000,
+    emissiveIntensity: 0.18
+  });
+  const buckleMat = new THREE.MeshLambertMaterial({ color: 0x1f2428 });
+  const goldMat = new THREE.MeshLambertMaterial({
+    color: 0xffd700,
+    emissive: 0xffa000,
+    emissiveIntensity: 0.45
+  });
+
+  // === ATHLETIC BOXY WHITE BOXER TORSO + CHESTNUT BACK SADDLE ===
+  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.31, 18, 14), whiteCoatMat);
+  chest.scale.set(0.92, 1.04, 1.15);
+  chest.position.set(0, 0.68, 0.2);
+  chest.castShadow = true;
+  body.add(chest);
+
+  // Soft rosy-white lower chest & belly (like the real photos!)
+  const chestFront = new THREE.Mesh(new THREE.SphereGeometry(0.245, 14, 12), rosyChestMat);
+  chestFront.scale.set(0.84, 1.02, 0.66);
+  chestFront.position.set(0, 0.61, 0.41);
+  body.add(chestFront);
+
+  const midTorso = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.48, 8, 14), whiteCoatMat);
+  midTorso.rotation.x = Math.PI / 2;
+  midTorso.position.set(0, 0.67, -0.05);
+  midTorso.castShadow = true;
+  body.add(midTorso);
+
+  const bellyUnder = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 10), rosyChestMat);
+  bellyUnder.scale.set(0.86, 0.72, 1.45);
+  bellyUnder.position.set(0, 0.52, -0.05);
+  body.add(bellyUnder);
+
+  const hindquarters = new THREE.Mesh(new THREE.SphereGeometry(0.255, 16, 12), whiteCoatMat);
+  hindquarters.scale.set(0.92, 0.96, 1.05);
+  hindquarters.position.set(0, 0.65, -0.3);
+  hindquarters.castShadow = true;
+  body.add(hindquarters);
+
+  // Cute scattered dark-brown freckle spots on chest & belly (straight from Photo 1 & Photo 2!)
+  const freckles: Array<[number, number, number, number]> = [
+    [0.06, 0.66, 0.56, 0.02],
+    [-0.08, 0.57, 0.54, 0.024],
+    [0.12, 0.55, 0.5, 0.018],
+    [-0.03, 0.47, 0.43, 0.022],
+    [0.09, 0.43, 0.14, 0.024],
+    [-0.1, 0.44, -0.08, 0.026],
+    [0.05, 0.41, -0.18, 0.02]
+  ];
+  for (const [fx, fy, fz, fr] of freckles) {
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(fr, 8, 6), freckleMat);
+    dot.scale.set(1.0, 0.85, 0.5);
+    dot.position.set(fx, fy, fz);
+    body.add(dot);
+  }
+
+  // RICH CHESTNUT-BROWN BACK SADDLE sweeping across top of back (+Y) & upper flanks (±X), leaving belly (-Y) bright white!
+  const saddleMid = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.256, 0.258, 0.56, 16, 1, false, -Math.PI * 0.62, Math.PI * 1.24),
+    chestnutMat
+  );
+  saddleMid.rotation.x = -Math.PI / 2;
+  saddleMid.position.set(0, 0.69, -0.06);
+  saddleMid.castShadow = true;
+  body.add(saddleMid);
+
+  const saddleFrontCap = new THREE.Mesh(new THREE.SphereGeometry(0.255, 16, 12), chestnutMat);
+  saddleFrontCap.scale.set(0.98, 0.82, 0.85);
+  saddleFrontCap.position.set(0, 0.77, 0.14);
+  body.add(saddleFrontCap);
+
+  const saddleRearCap = new THREE.Mesh(new THREE.SphereGeometry(0.256, 16, 12), chestnutMat);
+  saddleRearCap.scale.set(0.96, 0.86, 1.0);
+  saddleRearCap.position.set(0, 0.72, -0.3);
+  body.add(saddleRearCap);
+
+  // Smooth rounded WHITE shoulder contour on FRONT-RIGHT (-X, +Z) where leg is CLEANLY ABSENT!
+  const missingShoulderContour = new THREE.Mesh(
+    new THREE.SphereGeometry(0.148, 14, 10),
+    whiteCoatMat
+  );
+  missingShoulderContour.scale.set(0.76, 0.94, 1.05);
+  missingShoulderContour.position.set(-0.205, 0.64, 0.28);
+  body.add(missingShoulderContour);
+
+  // === SHARP RED COLLAR WITH BLACK BUCKLE & SHINY GOLDEN STAR TAG (Photo 1!) ===
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.242, 0.044, 10, 22), redCollarMat);
+  collar.rotation.x = Math.PI * 0.37;
+  collar.position.set(0, 0.85, 0.35);
+  body.add(collar);
+
+  // Black plastic buckle clip on the front-left of the red collar
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.088, 0.065), buckleMat);
+  buckle.position.set(0.11, 0.79, 0.54);
+  buckle.rotation.y = 0.42;
+  buckle.rotation.x = 0.3;
+  body.add(buckle);
+
+  // Shiny Golden Star Collar Tag hanging right in front
+  const starTagGroup = new THREE.Group();
+  starTagGroup.position.set(0, 0.72, 0.585);
+  const starDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.064, 0.02, 10), goldMat);
+  starDisc.rotation.x = Math.PI / 2;
+  starTagGroup.add(starDisc);
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2 + Math.PI / 2;
+    const point = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.06, 5), goldMat);
+    point.position.set(Math.cos(a) * 0.05, Math.sin(a) * 0.05, 0.004);
+    point.rotation.z = a - Math.PI / 2;
+    starTagGroup.add(point);
+  }
+  body.add(starTagGroup);
+
+  // === NUBBY FAST-WAGGING BOXER TAIL ===
+  const tail = new THREE.Group();
+  tail.position.set(0, 0.76, -0.5);
+  const nubTail = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.14, 6, 8), chestnutMat);
+  nubTail.position.set(0, 0.08, -0.05);
+  nubTail.rotation.x = -0.62;
+  tail.add(nubTail);
+  body.add(tail);
+
+  // === EXPRESSIVE PHOTO-MATCHED WHITE & CHESTNUT BOXER HEAD (facing +Z) ===
+  const head = new THREE.Group();
+  head.position.set(0, 0.99, 0.44);
+  body.add(head);
+
+  // Broad white Boxer skull & cheeks
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.255, 20, 16), whiteCoatMat);
+  skull.scale.set(1.02, 0.99, 1.02);
+  skull.castShadow = true;
+  head.add(skull);
+
+  // ICONIC ASYMMETRIC MARKING #1: LARGE chestnut-brown patch covering Dog's RIGHT eye (-X) & right temple up to right ear!
+  const rightHeadPatch = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), chestnutMat);
+  rightHeadPatch.scale.set(0.148, 0.215, 0.224);
+  rightHeadPatch.position.set(-0.132, 0.048, 0.018);
+  head.add(rightHeadPatch);
+
+  // Darker chestnut eye-mask accent right around Dog's RIGHT eye (-X)
+  const rightEyeWrap = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), patchDarkMat);
+  rightEyeWrap.scale.set(0.095, 0.088, 0.04);
+  rightEyeWrap.position.set(-0.118, 0.072, 0.205);
+  head.add(rightEyeWrap);
+
+  // ICONIC ASYMMETRIC MARKING #2: Smaller distinct chestnut-brown OVAL eye/eyebrow patch around Dog's LEFT eye (+X)!
+  const leftEyePatch = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), patchDarkMat);
+  leftEyePatch.scale.set(0.094, 0.072, 0.036);
+  leftEyePatch.position.set(0.116, 0.088, 0.208);
+  leftEyePatch.rotation.z = -0.24;
+  leftEyePatch.rotation.y = 0.28;
+  head.add(leftEyePatch);
+
+  // Soft pinkish-white boxy Boxer muzzle & jowls (NOT a solid black mask — matched to both photos!)
+  const muzzleCore = new THREE.Mesh(new THREE.BoxGeometry(0.245, 0.172, 0.195), snoutPinkMat);
+  muzzleCore.position.set(0, -0.058, 0.205);
+  head.add(muzzleCore);
+
+  const muzzleBridge = new THREE.Mesh(new THREE.SphereGeometry(0.145, 14, 10), whiteCoatMat);
+  muzzleBridge.scale.set(1.06, 0.74, 0.96);
+  muzzleBridge.position.set(0, -0.015, 0.215);
+  head.add(muzzleBridge);
+
+  // Adorable puffy pinkish-white Boxer jowls with subtle dark lip spots on edges
+  for (const side of [-1, 1]) {
+    const jowl = new THREE.Mesh(new THREE.SphereGeometry(0.096, 12, 10), snoutPinkMat);
+    jowl.scale.set(0.94, 1.06, 0.96);
+    jowl.position.set(side * 0.088, -0.098, 0.248);
+    head.add(jowl);
+
+    // Cute tiny black lip speckles like Photo 1 & Photo 2
+    const lipSpot = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), lipSpotMat);
+    lipSpot.scale.set(1.1, 0.75, 0.65);
+    lipSpot.position.set(side * 0.068, -0.078, 0.315);
+    head.add(lipSpot);
+  }
+
+  // Soft white chin under mouth
+  const chin = new THREE.Mesh(new THREE.SphereGeometry(0.072, 10, 8), snoutPinkMat);
+  chin.scale.set(1.15, 0.62, 0.8);
+  chin.position.set(0, -0.155, 0.24);
+  head.add(chin);
+
+  // Shiny black Boxer nose (broad boxy nose tip with cute black septum)
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.072, 14, 10), noseMat);
+  nose.scale.set(1.26, 0.88, 0.85);
+  nose.position.set(0, -0.012, 0.332);
+  head.add(nose);
+
+  // Happy pink tongue peeking cheerfully out!
+  const tongue = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.088, 6, 8), tongueMat);
+  tongue.scale.set(1.12, 1.0, 0.45);
+  tongue.position.set(0.035, -0.165, 0.29);
+  tongue.rotation.x = 0.45;
+  tongue.rotation.z = -0.18;
+  head.add(tongue);
+
+  // Big soulful expressive cartoon eyes sitting cleanly PROUD of both chestnut eye patches + blink!
+  let leftEyeGroup: THREE.Group | null = null;
+  let rightEyeGroup: THREE.Group | null = null;
+  for (const side of [-1, 1]) {
+    const eyeGroup = new THREE.Group();
+    eyeGroup.position.set(side * 0.112, 0.066, 0.238);
+
+    const eyeRim = new THREE.Mesh(new THREE.SphereGeometry(0.066, 12, 10), lipSpotMat);
+    eyeRim.scale.set(1.04, 1.06, 0.56);
+    eyeRim.position.set(0, 0, -0.004);
+    eyeGroup.add(eyeRim);
+
+    const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), eyeWhiteMat);
+    sclera.scale.set(1.0, 1.02, 0.72);
+    eyeGroup.add(sclera);
+
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.047, 12, 10), eyeDarkMat);
+    pupil.position.set(0, 0.002, 0.028);
+    eyeGroup.add(pupil);
+
+    const catchMain = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 8), eyeWhiteMat);
+    catchMain.position.set(0.015, 0.018, 0.064);
+    eyeGroup.add(catchMain);
+
+    const catchMini = new THREE.Mesh(new THREE.SphereGeometry(0.009, 6, 6), eyeWhiteMat);
+    catchMini.position.set(-0.014, -0.012, 0.066);
+    eyeGroup.add(catchMini);
+
+    head.add(eyeGroup);
+    if (side === 1) leftEyeGroup = eyeGroup;
+    else rightEyeGroup = eyeGroup;
+  }
+
+  // ASYMMETRIC FLOPPY BOXER EARS:
+  // - Dog's LEFT ear (+X) = PURE WHITE outside with soft pink inside!
+  // - Dog's RIGHT ear (-X) = RICH CHESTNUT-BROWN outside!
+  const buildFloppyEar = (side: 1 | -1, outerMat: THREE.Material): THREE.Group => {
+    const earPivot = new THREE.Group();
+    earPivot.position.set(side * 0.215, 0.145, 0.02);
+
+    const upperFold = new THREE.Mesh(new THREE.SphereGeometry(0.088, 10, 8), outerMat);
+    upperFold.scale.set(0.65, 0.85, 0.95);
+    upperFold.position.set(side * 0.04, 0.02, 0.01);
+    earPivot.add(upperFold);
+
+    const earFlap = new THREE.Mesh(new THREE.CapsuleGeometry(0.074, 0.165, 6, 8), outerMat);
+    earFlap.scale.set(0.54, 1.0, 1.08);
+    earFlap.position.set(side * 0.072, -0.11, 0.048);
+    earFlap.rotation.z = side * 0.22;
+    earFlap.rotation.x = 0.18;
+    earPivot.add(earFlap);
+
+    // Soft pink inner ear pad
+    const innerPad = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.11, 5, 6), innerEarPinkMat);
+    innerPad.scale.set(0.32, 0.92, 0.85);
+    innerPad.position.set(side * 0.052, -0.105, 0.055);
+    innerPad.rotation.z = side * 0.22;
+    innerPad.rotation.x = 0.18;
+    earPivot.add(innerPad);
+
+    return earPivot;
+  };
+
+  const leftEar = buildFloppyEar(1, whiteCoatMat); // PURE WHITE LEFT EAR (+X)
+  const rightEar = buildFloppyEar(-1, chestnutMat); // CHESTNUT-BROWN RIGHT EAR (-X)
+  head.add(leftEar, rightEar);
+
+  // === THREE SLEEK WHITE BOXER LEGS (FRONT-RIGHT LEG CLEANLY ABSENT!) ===
+  const buildDogLeg = (x: number, y: number, z: number, isBack: boolean): THREE.Group => {
+    const legPivot = new THREE.Group();
+    legPivot.position.set(x, y, z);
+
+    const upper = new THREE.Mesh(
+      new THREE.CapsuleGeometry(isBack ? 0.095 : 0.082, 0.21, 6, 10),
+      whiteCoatMat
+    );
+    upper.position.set(0, -0.14, isBack ? -0.02 : 0.01);
+    upper.rotation.x = isBack ? 0.14 : -0.04;
+    upper.castShadow = true;
+    legPivot.add(upper);
+
+    const lower = new THREE.Mesh(new THREE.CapsuleGeometry(0.062, 0.21, 6, 10), whiteCoatMat);
+    lower.position.set(0, -0.36, isBack ? -0.04 : 0.02);
+    lower.castShadow = true;
+    legPivot.add(lower);
+
+    const paw = new THREE.Mesh(new THREE.SphereGeometry(0.084, 10, 8), whiteCoatMat);
+    paw.scale.set(0.95, 0.56, 1.25);
+    paw.position.set(0, -y + 0.048, 0.05);
+    paw.castShadow = true;
+    legPivot.add(paw);
+
+    return legPivot;
+  };
+
+  // Dog's LEFT = +X, Dog's RIGHT = -X (facing +Z):
+  const frontLeftLeg = buildDogLeg(0.195, 0.56, 0.34, false); // PRESENT (WHITE!)
+  // Front-Right (-0.195, 0.56, +0.34) CLEANLY ABSENT!
+  const backLeftLeg = buildDogLeg(0.195, 0.54, -0.34, true); // PRESENT (WHITE!)
+  const backRightLeg = buildDogLeg(-0.195, 0.54, -0.34, true); // PRESENT (WHITE!)
+  body.add(frontLeftLeg, backLeftLeg, backRightLeg);
+
+  // === SUPER GOOD BOY GOLDEN AURA RING (flush on ground, toggled via setSuperAura) ===
+  const auraMat = new THREE.MeshBasicMaterial({
+    color: 0xffd700,
+    transparent: true,
+    opacity: 0.78,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const auraRing = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.82, 28), auraMat);
+  auraRing.rotation.x = -Math.PI / 2;
+  auraRing.position.set(0, 0.04, 0.05);
+  auraRing.visible = false;
+  group.add(auraRing);
+
+  // Anchor above Buddy's head for floating hearts, status badge, & dizzy stars
+  const heartAnchor = new THREE.Group();
+  heartAnchor.position.set(0, 1.48, 0.25);
+  group.add(heartAnchor);
+
+  const blink = (timeSeconds: number) => {
+    if (!leftEyeGroup || !rightEyeGroup) return;
+    const cycle = timeSeconds % 3.2;
+    let scaleY = 1;
+    if (cycle > 3.04) {
+      const t = (cycle - 3.04) / 0.16;
+      scaleY = 1 - Math.sin(t * Math.PI) * 0.88;
+    }
+    leftEyeGroup.scale.y = scaleY;
+    rightEyeGroup.scale.y = scaleY;
+  };
+
+  const setSuperAura = (active: boolean) => {
+    auraRing.visible = active;
+    whiteCoatMat.emissive.setHex(active ? 0x5c4200 : 0x000000);
+    whiteCoatMat.emissiveIntensity = active ? 0.38 : 0;
+    chestnutMat.emissive.setHex(active ? 0x5c3800 : 0x000000);
+    chestnutMat.emissiveIntensity = active ? 0.42 : 0;
+    goldMat.emissiveIntensity = active ? 0.9 : 0.45;
+  };
+
+  return {
+    group,
+    body,
+    head,
+    leftEar,
+    rightEar,
+    tongue,
+    tail,
+    frontLeftLeg,
+    backLeftLeg,
+    backRightLeg,
+    auraRing,
+    heartAnchor,
+    blink,
+    setSuperAura
   };
 }

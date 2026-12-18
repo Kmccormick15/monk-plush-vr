@@ -57,7 +57,8 @@ npm run play
 | **Throw Cartoon Grenade / Drop Sky Bomb** | **A / X Button** (swing your arm as you press!) |
 | **Throw Smoke Bomb (Blinds Enemies!)** | **B / Y Button** |
 | **Interact / Shop / Upgrade / Launch Cannon / Board Plane / Sit in Gatling** | **Grip Button** when near a station, cannon, plane, turret, or crystal bin |
-| **Check Wrist HUD** | Glance down at your **Left Monk Plush Wrist** for HP, Crystals, Combo Streak, Level 1–100, and 3-Copy Upgrade Badges! |
+| **Pet & Help Your 3-Legged Boxer Buddy** | Reach out and **pat Buddy's head/back** with your Monk Plush palm (or press **Grip** nearby) to heal him, shower hearts, & trigger **Super Good Boy Mode!** |
+| **Check Wrist HUD** | Glance down at your **Left Monk Plush Wrist** for HP, Boxer Buddy HP, Crystals, Combo Streak, Level 1–100, and 3-Copy Upgrade Badges! |
 
 ### 🖥️ Desktop Preview Controls (Keyboard & Mouse)
 | Action | Control |
@@ -68,6 +69,7 @@ npm run play
 | **Throw Grenade / Drop Sky Bomb** | `G` or `Right Click` |
 | **Throw Smoke Bomb** | `Q` |
 | **Interact / Launch Cannon / Board Plane / Sit in Gatling / Exit** | `E` |
+| **Pet & Help Your 3-Legged Boxer Buddy** | `F` (or `E` nearby) — heals Buddy to 100%, boosts his power 2× & gives you +15 HP! |
 | **Open Shop / Upgrade Station** | `B` (Shop) or `U` (Upgrade Station) |
 | **Toggle Arcade Music** | `M` |
 | **Switch Weapons** | `1` – `5` |
@@ -76,6 +78,11 @@ npm run play
 ---
 
 ## 🎉 Playground Toys & Epic Modes (V2 Operation Epiphany!)
+
+0. **🐾 Your Three-Legged Boxer Dog Sidekick (Buddy!)**
+   - Your loyal white-and-chestnut Boxer buddy (missing his front-right leg, rocking his signature red collar & golden star tag!) bounds everywhere with you on his awesome tripod gallop!
+   - **He Helps You**: Guards you from Plush-Zombies & Sky War bots with fearless pounces, fetches nearby crystals & loot drops, and boops the Beach Ball around Mountain Hub!
+   - **You Help Him**: When enemies bonk Buddy and his HP gets low (or he gets dizzy with cartoon stars), rush over and **pet him with your VR palm** (or press `F` / `E` on Desktop) — or buy him a **🦴 Boxer Super-Bone** in the Shop — to heal him to 100%, burst floating pink Hearts (`❤️`), trigger **Super Good Boy Mode (2× Power!)**, and earn a `+15 HP` Buddy Boost!
 
 1. **🏔️ Crystal Mountain Safe Zone Playground**
    - **Live Safe Zone Mirror**: Wave your Monk Plush arms and tilt your head — your reflection mirrors you in real time!

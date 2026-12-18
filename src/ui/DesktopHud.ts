@@ -27,6 +27,10 @@ export class DesktopHud {
   private crystalsEl!: HTMLSpanElement;
   private killsEl!: HTMLSpanElement;
   private zoneBadgeEl!: HTMLSpanElement;
+  private buddyCardEl!: HTMLDivElement;
+  private buddyHpFillEl!: HTMLDivElement;
+  private buddyHpTextEl!: HTMLSpanElement;
+  private buddyStatusEl!: HTMLSpanElement;
   private tutorialBoxEl!: HTMLDivElement;
 
   private topCenterEl!: HTMLDivElement;
@@ -252,6 +256,25 @@ export class DesktopHud {
           </div>
         </div>
 
+        <div id="hud-buddy-card" class="monk-panel" style="
+          display:none; padding:7px 11px; border-radius:14px;
+          border-color:rgba(56,189,248,0.55); transition:border-color 0.2s ease, box-shadow 0.2s ease;
+        ">
+          <div style="display:flex; justify-content:space-between; align-items:center; font-weight:900; font-size:0.76rem; margin-bottom:4px;">
+            <span style="color:#fff59d;">🐾 BOXER BUDDY</span>
+            <span id="hud-buddy-status" style="
+              font-size:0.66rem; padding:1px 7px; border-radius:999px;
+              background:rgba(56,189,248,0.22); border:1.5px solid #38bdf8; color:#bae6fd;
+            ">GUARDING</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:7px;">
+            <div style="flex:1; height:10px; background:#1e293b; border-radius:999px; overflow:hidden; border:1.5px solid rgba(255,255,255,0.2);">
+              <div id="hud-buddy-hp-fill" style="height:100%; width:100%; background:linear-gradient(90deg,#38bdf8,#00e676); transition:width 0.12s ease;"></div>
+            </div>
+            <span id="hud-buddy-hp-text" style="font-size:0.72rem; font-weight:900; color:#e2e8f0; min-width:44px; text-align:right;">100/100</span>
+          </div>
+        </div>
+
         <div id="hud-tutorial" class="monk-panel" style="
           display:none; padding:8px 11px; border-radius:14px;
           border-color:#ffca28; font-size:0.76rem; font-weight:800; color:#fff59d;
@@ -398,6 +421,10 @@ export class DesktopHud {
     this.crystalsEl = this.hudEl.querySelector('#hud-crystals')!;
     this.killsEl = this.hudEl.querySelector('#hud-kills')!;
     this.zoneBadgeEl = this.hudEl.querySelector('#hud-zone-badge')!;
+    this.buddyCardEl = this.hudEl.querySelector('#hud-buddy-card')!;
+    this.buddyHpFillEl = this.hudEl.querySelector('#hud-buddy-hp-fill')!;
+    this.buddyHpTextEl = this.hudEl.querySelector('#hud-buddy-hp-text')!;
+    this.buddyStatusEl = this.hudEl.querySelector('#hud-buddy-status')!;
     this.tutorialBoxEl = this.hudEl.querySelector('#hud-tutorial')!;
     this.topCenterEl = this.hudEl.querySelector('#hud-top-center')!;
 
@@ -476,6 +503,54 @@ export class DesktopHud {
       this.zoneBadgeEl.style.background = 'rgba(255,152,0,0.22)';
       this.zoneBadgeEl.style.borderColor = '#ff9800';
       this.zoneBadgeEl.style.color = '#ffcc80';
+    }
+
+    // Boxer Buddy status card
+    if (snap.buddy) {
+      this.buddyCardEl.style.display = 'block';
+      const b = snap.buddy;
+      const bPct = Math.max(0, Math.min(100, (b.hp / Math.max(1, b.maxHp)) * 100));
+      this.buddyHpFillEl.style.width = `${bPct}%`;
+      this.buddyHpTextEl.textContent = `${Math.ceil(b.hp)}/${b.maxHp}`;
+
+      const needsHelp = b.state === 'needs_help' || b.state === 'dizzy';
+      const isSuper = b.state === 'super_boost' || b.boostTimer > 0;
+      if (needsHelp) {
+        this.buddyHpFillEl.style.background = 'linear-gradient(90deg,#d32f2f,#ff5252)';
+        this.buddyStatusEl.textContent = '❤️ HELP BUDDY [F/PET]!';
+        this.buddyStatusEl.style.background = 'rgba(255,82,82,0.32)';
+        this.buddyStatusEl.style.borderColor = '#ff5252';
+        this.buddyStatusEl.style.color = '#ffcdd2';
+        this.buddyCardEl.style.borderColor = '#ff5252';
+        this.buddyCardEl.style.boxShadow = '0 0 16px rgba(255,82,82,0.55)';
+      } else if (isSuper) {
+        this.buddyHpFillEl.style.background = 'linear-gradient(90deg,#ffd54f,#ff9800)';
+        this.buddyStatusEl.textContent = `⚡ SUPER GOOD BOY! (${Math.ceil(b.boostTimer)}s)`;
+        this.buddyStatusEl.style.background = 'rgba(255,213,79,0.28)';
+        this.buddyStatusEl.style.borderColor = '#ffd54f';
+        this.buddyStatusEl.style.color = '#fff59d';
+        this.buddyCardEl.style.borderColor = '#ffd54f';
+        this.buddyCardEl.style.boxShadow = '0 0 16px rgba(255,213,79,0.5)';
+      } else {
+        this.buddyHpFillEl.style.background =
+          bPct > 50
+            ? 'linear-gradient(90deg,#38bdf8,#00e676)'
+            : 'linear-gradient(90deg,#ff9800,#ffd54f)';
+        const label =
+          b.state === 'guarding'
+            ? '🛡️ GUARDING'
+            : b.state === 'fetching'
+              ? '💎 FETCHING'
+              : '🐾 FOLLOWING [F PET]';
+        this.buddyStatusEl.textContent = label;
+        this.buddyStatusEl.style.background = 'rgba(56,189,248,0.22)';
+        this.buddyStatusEl.style.borderColor = '#38bdf8';
+        this.buddyStatusEl.style.color = '#bae6fd';
+        this.buddyCardEl.style.borderColor = 'rgba(56,189,248,0.55)';
+        this.buddyCardEl.style.boxShadow = 'none';
+      }
+    } else {
+      this.buddyCardEl.style.display = 'none';
     }
 
     // Tutorial hint in Mountain Hub

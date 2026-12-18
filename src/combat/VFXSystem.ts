@@ -83,6 +83,19 @@ interface PopupSlot {
   baseScaleY: number;
 }
 
+interface HeartSlot {
+  active: boolean;
+  sprite: THREE.Sprite;
+  mat: THREE.SpriteMaterial;
+  basePos: THREE.Vector3;
+  vel: THREE.Vector3;
+  age: number;
+  duration: number;
+  baseScale: number;
+  wobblePhase: number;
+  wobbleAmp: number;
+}
+
 const MAX_CUBE_PARTICLES = 220;
 const MAX_SHARD_PARTICLES = 110;
 const MAX_SHELL_CASINGS = 96;
@@ -91,6 +104,49 @@ const MAX_RINGS = 22;
 const MAX_BLASTS = 14;
 const MAX_FLASHES = 16;
 const MAX_POPUPS = 22;
+const MAX_HEARTS = 28;
+
+function createCartoonHeartTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 128, 128);
+
+  // Plump glossy cartoon heart shape
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(64, 108);
+  ctx.bezierCurveTo(16, 78, 8, 42, 32, 24);
+  ctx.bezierCurveTo(48, 12, 60, 22, 64, 34);
+  ctx.bezierCurveTo(68, 22, 80, 12, 96, 24);
+  ctx.bezierCurveTo(120, 42, 112, 78, 64, 108);
+  ctx.closePath();
+
+  const grad = ctx.createRadialGradient(50, 44, 8, 64, 62, 56);
+  grad.addColorStop(0, '#ff80ab');
+  grad.addColorStop(0.55, '#ff4081');
+  grad.addColorStop(1, '#e91e63');
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = '#3a0a24';
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+
+  // Cute glossy white shine
+  ctx.fillStyle = 'rgba(255,255,255,0.82)';
+  ctx.beginPath();
+  ctx.ellipse(42, 42, 10, 6, -0.55, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  return tex;
+}
 
 const CONFETTI_COLORS = [
   0xffeb3b,
@@ -134,6 +190,10 @@ export class VFXSystem {
 
   private popups: PopupSlot[] = [];
   private popupCursor = 0;
+
+  private hearts: HeartSlot[] = [];
+  private heartCursor = 0;
+  private heartTex: THREE.CanvasTexture;
 
   // Reusable scratch objects (zero per-frame GC on Quest 3)
   private dummy = new THREE.Object3D();
@@ -372,6 +432,33 @@ export class VFXSystem {
         velY: 1.4,
         baseScaleX: 2.6,
         baseScaleY: 0.82
+      });
+    }
+
+    // 9. Pooled Floating Pink/Red Cartoon Hearts (for petting/healing Boxer Buddy!)
+    this.heartTex = createCartoonHeartTexture();
+    for (let i = 0; i < MAX_HEARTS; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: this.heartTex,
+        transparent: true,
+        depthTest: false,
+        depthWrite: false
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.visible = false;
+      sprite.renderOrder = 105;
+      this.root.add(sprite);
+      this.hearts.push({
+        active: false,
+        sprite,
+        mat,
+        basePos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        age: 0,
+        duration: 1.35,
+        baseScale: 0.55,
+        wobblePhase: 0,
+        wobbleAmp: 0.22
       });
     }
   }
@@ -754,6 +841,40 @@ export class VFXSystem {
     }
   }
 
+  /**
+   * Spawns adorable floating pink/red cartoon hearts drifting upward with gentle wobble!
+   */
+  public spawnHearts(pos: THREE.Vector3, count = 9): void {
+    for (let i = 0; i < count; i++) {
+      const h = this.hearts[this.heartCursor];
+      this.heartCursor = (this.heartCursor + 1) % MAX_HEARTS;
+
+      const angle = (i / Math.max(1, count)) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
+      const spreadR = 0.2 + Math.random() * 0.55;
+      h.basePos.set(
+        pos.x + Math.cos(angle) * spreadR,
+        pos.y + Math.random() * 0.35,
+        pos.z + Math.sin(angle) * spreadR
+      );
+      h.vel.set(
+        Math.cos(angle) * (0.35 + Math.random() * 0.45),
+        1.15 + Math.random() * 0.85,
+        Math.sin(angle) * (0.35 + Math.random() * 0.45)
+      );
+      h.active = true;
+      h.age = 0;
+      h.duration = 1.15 + Math.random() * 0.45;
+      h.baseScale = 0.42 + Math.random() * 0.28;
+      h.wobblePhase = Math.random() * Math.PI * 2;
+      h.wobbleAmp = 0.14 + Math.random() * 0.14;
+      h.mat.opacity = 1;
+      h.mat.color.setHex(i % 3 === 0 ? 0xff80ab : i % 3 === 1 ? 0xff4081 : 0xff5252);
+      h.sprite.position.copy(h.basePos);
+      h.sprite.scale.setScalar(h.baseScale * 0.3);
+      h.sprite.visible = true;
+    }
+  }
+
   public update(dt: number): void {
     const clampedDt = Math.min(dt, 0.05);
 
@@ -982,6 +1103,31 @@ export class VFXSystem {
       pop.sprite.scale.set(pop.baseScaleX * popIn, pop.baseScaleY * popIn, 1);
       pop.mat.opacity = p > 0.68 ? Math.max(0, 1 - (p - 0.68) / 0.32) : 1;
     }
+
+    // 9. Floating cartoon hearts
+    for (const h of this.hearts) {
+      if (!h.active) continue;
+      h.age += clampedDt;
+      if (h.age >= h.duration) {
+        h.active = false;
+        h.sprite.visible = false;
+        continue;
+      }
+      const p = h.age / h.duration;
+      h.basePos.addScaledVector(h.vel, clampedDt);
+      h.vel.x *= Math.max(0, 1 - clampedDt * 1.4);
+      h.vel.z *= Math.max(0, 1 - clampedDt * 1.4);
+      const wobble = Math.sin(h.age * 6.5 + h.wobblePhase) * h.wobbleAmp;
+      h.sprite.position.set(h.basePos.x + wobble, h.basePos.y, h.basePos.z);
+      const popIn =
+        p < 0.16
+          ? 0.35 + (p / 0.16) * 0.85
+          : p < 0.3
+          ? 1.2 - ((p - 0.16) / 0.14) * 0.2
+          : 1.0 + Math.sin(h.age * 8 + h.wobblePhase) * 0.08;
+      h.sprite.scale.setScalar(h.baseScale * popIn);
+      h.mat.opacity = p > 0.65 ? Math.max(0, 1 - (p - 0.65) / 0.35) : 1;
+    }
   }
 
   public clear(): void {
@@ -1025,6 +1171,10 @@ export class VFXSystem {
       p.active = false;
       p.sprite.visible = false;
     }
+    for (const h of this.hearts) {
+      h.active = false;
+      h.sprite.visible = false;
+    }
   }
 
   public dispose(): void {
@@ -1041,6 +1191,10 @@ export class VFXSystem {
     for (const p of this.popups) {
       p.texture.dispose();
       p.mat.dispose();
+    }
+    this.heartTex.dispose();
+    for (const h of this.hearts) {
+      h.mat.dispose();
     }
   }
 }

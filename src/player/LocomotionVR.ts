@@ -118,6 +118,7 @@ export class LocomotionVR {
   private pendingGrenade = false;
   private pendingSmoke = false;
   private pendingInteract = false;
+  private pendingPet = false;
   private pendingJump = false;
   private pendingWeaponSlot: number | null = null;
   private pendingLookX = 0;
@@ -178,6 +179,7 @@ export class LocomotionVR {
     smokeJustPressed: false,
     interactJustPressed: false,
     interactHeld: false,
+    petPressed: false,
     exitVehicleJustPressed: false,
     weaponSlotJustPressed: null,
     throttle: 0,
@@ -472,6 +474,7 @@ export class LocomotionVR {
       if (code === 'KeyG') this.pendingGrenade = true;
       if (code === 'KeyQ') this.pendingSmoke = true;
       if (code === 'KeyE') this.pendingInteract = true;
+      if (code === 'KeyF') this.pendingPet = true;
       if (code === 'Digit1') this.pendingWeaponSlot = 1;
       if (code === 'Digit2') this.pendingWeaponSlot = 2;
       if (code === 'Digit3') this.pendingWeaponSlot = 3;
@@ -937,6 +940,7 @@ export class LocomotionVR {
       // Allow EITHER controller Grip / Squeeze to interact or board/exit vehicles!
       inp.interactHeld = inp.rightHand.gripPressed || inp.leftHand.gripPressed;
       inp.interactJustPressed = inp.rightHand.gripJustPressed || inp.leftHand.gripJustPressed;
+      inp.petPressed = inp.interactJustPressed;
       inp.exitVehicleJustPressed = inp.leftHand.gripJustPressed || inp.rightHand.gripJustPressed;
       inp.weaponSlotJustPressed = null;
 
@@ -963,6 +967,7 @@ export class LocomotionVR {
       inp.smokeJustPressed = this.pendingSmoke;
       inp.interactHeld = this.keys.has('KeyE');
       inp.interactJustPressed = this.pendingInteract;
+      inp.petPressed = this.pendingPet;
       inp.exitVehicleJustPressed = this.pendingInteract;
       inp.weaponSlotJustPressed = this.pendingWeaponSlot;
 
@@ -983,6 +988,7 @@ export class LocomotionVR {
     this.pendingGrenade = false;
     this.pendingSmoke = false;
     this.pendingInteract = false;
+    this.pendingPet = false;
     this.pendingJump = false;
     this.pendingWeaponSlot = null;
   }

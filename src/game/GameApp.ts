@@ -3,6 +3,7 @@ import {
   createDefaultPlayerState,
   MONK_SKINS,
   WEAPON_DEFS,
+  type BuddySnapshot,
   type ColliderBox,
   type DamageTarget,
   type GameMode,
@@ -19,6 +20,7 @@ import { Throwables } from '../combat/Throwables';
 import { WeaponSystem, type ComboState } from '../combat/WeaponSystem';
 import { EnemyManager } from '../combat/EnemyManager';
 import { BossAI } from '../combat/BossAI';
+import { BoxerBuddy } from '../combat/BoxerBuddy';
 import { SkyWarMode } from '../skywar/SkyWarMode';
 import { VRHud } from '../ui/VRHud';
 import { ShopUI, type ShopTab } from '../ui/ShopUI';
@@ -75,6 +77,10 @@ export interface MonkPlushDebugAPI {
   setShells: (shells: number, ammoInMag?: number) => void;
   clearPortalGrace: () => void;
   getZombieCount: () => number;
+  getBuddyState: () => BuddySnapshot;
+  petBuddy: (isSuperBone?: boolean) => boolean;
+  damageBuddy: (amount: number) => BuddySnapshot;
+  focusBuddy: () => void;
 }
 
 declare global {
@@ -98,6 +104,7 @@ export class GameApp {
   private readonly weapons: WeaponSystem;
   private readonly enemies: EnemyManager;
   private readonly boss: BossAI;
+  private readonly buddy: BoxerBuddy;
   private readonly skywar: SkyWarMode;
 
   private readonly vrHud: VRHud;
@@ -126,6 +133,7 @@ export class GameApp {
   private palmInteractCooldown = 0;
   private supplyPadCooldown = 0;
   private summitAnnounced = false;
+  private buddyEnemyHitCooldown = 0;
 
   private readonly tmpVec = new THREE.Vector3();
 
@@ -384,6 +392,64 @@ export class GameApp {
       onNotify: (msg, tone) => this.notifyTone(msg, tone)
     });
 
+    // 4b. Three-Legged Boxer Dog Sidekick (Buddy!)
+    this.buddy = new BoxerBuddy(this.scene, this.vfx, {
+      onBark: () => this.sound.playDogBark(),
+      onHappyBark: () => this.sound.playDogHappyBark(),
+      onWhimper: () => this.sound.playDogWhimper(),
+      onNeedsHelp: (st) => {
+        this.announce(
+          st === 'dizzy'
+            ? '🐾 YOUR BOXER BUDDY IS DIZZY!'
+            : '🐾 YOUR BOXER BUDDY NEEDS HELP!',
+          'Pet him in VR or press [F] to heal & unleash Super Good Boy Mode!',
+          '#ff5252',
+          3.4
+        );
+      },
+      onPetted: (playerHealed, isSuperBone) => {
+        this.locomotion.triggerHaptic('both', 0.6, 120);
+        this.announce(
+          isSuperBone
+            ? '🦴 SUPER-BONE FEAST! (20s SUPER GOOD BOY!)'
+            : '❤️ GOOD BOY! SUPER GOOD BOY MODE!',
+          playerHealed
+            ? 'Buddy healed 100% + You gained +15 HP + 2x Guard Power!'
+            : 'Buddy healed 100% + 2x Guard Power!',
+          '#ffd54f',
+          3.0
+        );
+      },
+      onKnockback: (id, impulse) => this.enemies.applyKnockback(id, impulse),
+      onFetchCrystal: (target) => {
+        const res = this.world.collectCrystal(target.id);
+        if (res) {
+          this.onCrystalCollected(res.value, res.position);
+        } else {
+          this.playerState.crystals += 10;
+          this.sound.playCrystalPickup(2);
+          this.persistSaveData();
+        }
+      },
+      onFetchLoot: () => {
+        this.playerState.shells += 16;
+        this.playerState.crystals += 10;
+        this.sound.playCrystalPickup(3);
+        this.persistSaveData();
+        this.desktopHud.showToast(
+          '🐾 BUDDY FETCHED LOOT!',
+          '+16 Shells & +10 Crystals!',
+          '#7ef9ff',
+          2200
+        );
+      },
+      onBoopBall: (impulse) => {
+        this.world.slapBeachBall(impulse);
+        this.sound.playBoingBall();
+      },
+      onNotify: (msg, tone) => this.notifyTone(msg, tone)
+    });
+
     // 5. SkyWar Mode (Red vs Blue Runway Planes, Radar Towers & Gatling Turrets!)
     this.skywar = new SkyWarMode({
       onEnemyGatlingKilled: (_turretId, pos) => {
@@ -518,6 +584,7 @@ export class GameApp {
       onBuyGrenades: () => this.buyGrenades(),
       onBuySmokes: () => this.buySmokes(),
       onBuyMedPlush: () => this.buyMedPlush(),
+      onBuySuperBone: () => this.buySuperBone(),
       onSelectSkin: (skinId) => this.selectSkin(skinId),
       onUpgradeWeapon: () => {
         const res = this.weapons.upgradeWeapon(
@@ -588,6 +655,7 @@ export class GameApp {
     this.locomotion.setPointerLockEnabled(false);
     const hubSpawn = this.world.getSpawnPoint('hub');
     this.locomotion.teleport(hubSpawn.position, hubSpawn.yaw);
+    this.buddy.teleportNear(hubSpawn.position, hubSpawn.yaw);
 
     // Listeners
     window.addEventListener('resize', this.handleResize);
@@ -821,6 +889,10 @@ export class GameApp {
       }
     }
 
+    this.buddy.teleportNear(
+      this.locomotion.getPlayerColliderPos(),
+      0
+    );
     this.syncWeaponMesh();
   }
 
@@ -1035,6 +1107,18 @@ export class GameApp {
     return { ok: true, message: 'Healed +50 HP with Med Plush!' };
   }
 
+  private buySuperBone(): { ok: boolean; message: string } {
+    if (this.playerState.crystals < 15) {
+      this.sound.playDowngradeWomp();
+      return { ok: false, message: 'Need 15 Crystals for Boxer Super-Bone!' };
+    }
+    this.playerState.crystals -= 15;
+    this.buddy.petAndHelp(this.playerState, true);
+    this.sound.playSellChime();
+    this.persistSaveData();
+    return { ok: true, message: '🦴 Fed Buddy a Super-Bone! 20s Super Good Boy Mode!' };
+  }
+
   private selectSkin(skinId: string): { ok: boolean; message: string } {
     const def = MONK_SKINS.find((s) => s.id === skinId);
     if (!def) return { ok: false, message: 'Skin not found!' };
@@ -1142,6 +1226,10 @@ export class GameApp {
         break;
       }
       case 'loot': {
+        if (target.payload?.isBuddyPet) {
+          this.buddy.petAndHelp(this.playerState, false);
+          return;
+        }
         if (target.payload?.isSupplyPad) {
           this.triggerSupplyPad(target);
         }
@@ -1279,10 +1367,12 @@ export class GameApp {
   }
 
   private findNearestInteractable(playerPos: THREE.Vector3): InteractableTarget | null {
-    const list: InteractableTarget[] =
-      this.mode === 'skywar'
+    const list: InteractableTarget[] = [
+      ...(this.mode === 'skywar'
         ? this.skywar.getInteractables()
-        : this.world.getInteractables();
+        : this.world.getInteractables()),
+      this.buddy.getInteractable()
+    ];
 
     let best: InteractableTarget | null = null;
     let bestDistSq = Infinity;
@@ -1341,7 +1431,8 @@ export class GameApp {
       nearbyInteractable: this.nearbyInteractable,
       isVR: this.locomotion.isVRPresenting(),
       planeSpeed: skyTelemetry?.speed,
-      planeAltitude: skyTelemetry?.altitude
+      planeAltitude: skyTelemetry?.altitude,
+      buddy: this.buddy.getSnapshot(this.locomotion.getPlayerColliderPos())
     };
   }
 
@@ -1357,6 +1448,7 @@ export class GameApp {
     if (this.portalLockedNoticeCooldown > 0) this.portalLockedNoticeCooldown -= dt;
     if (this.palmInteractCooldown > 0) this.palmInteractCooldown -= dt;
     if (this.supplyPadCooldown > 0) this.supplyPadCooldown -= dt;
+    if (this.buddyEnemyHitCooldown > 0) this.buddyEnemyHitCooldown -= dt;
     if (this.crystalComboTimer > 0) {
       this.crystalComboTimer -= dt;
       if (this.crystalComboTimer <= 0) this.crystalCombo = 0;
@@ -1624,7 +1716,59 @@ export class GameApp {
       }
     }
 
-    // Update Weapons, Projectiles, Loot Drops, Throwables (+ TNT Barrels), VFX
+    // Update Weapons, Projectiles, Loot Drops, Throwables (+ TNT Barrels), Boxer Buddy, VFX
+    const buddyEnemyTargets = damageTargets.filter(
+      (t) =>
+        t.alive &&
+        (t.kind === 'enemy' ||
+          t.kind === 'boss' ||
+          t.kind === 'boss_weakspot' ||
+          (t.kind === 'bot' && t.team === 'blue'))
+    );
+    const crystalInteractables =
+      this.mode === 'skywar'
+        ? []
+        : this.world.getInteractables().filter((i) => i.kind === 'crystal');
+
+    this.buddy.update(dt, playerPos, this.playerState, {
+      mode: this.mode,
+      collisionWorld: this.world.getCollisionWorld(),
+      colliders,
+      enemyTargets: buddyEnemyTargets,
+      lootTargets: this.weapons.getLootInteractables(),
+      crystalTargets: crystalInteractables,
+      beachBallPos:
+        this.mode === 'hub' || this.mode === 'adventure'
+          ? this.world.getBeachBallPos()
+          : undefined
+    });
+
+    // Two-way rescue bond: nearby enemies can occasionally bonk Buddy in battle!
+    if (this.buddyEnemyHitCooldown <= 0 && !this.playerState.inSafeZone) {
+      const bPos = this.buddy.getPosition();
+      for (const et of buddyEnemyTargets) {
+        if (et.kind === 'enemy' || (et.kind === 'bot' && et.team === 'blue')) {
+          if (et.position.distanceToSquared(bPos) < 2.2 * 2.2) {
+            this.buddy.takeDamage(14);
+            this.buddyEnemyHitCooldown = 2.4;
+            break;
+          }
+        }
+      }
+    }
+
+    // VR physical palm petting + Desktop [F] key petting/helping!
+    if (!uiBlockingCombat && !this.playerState.inPlane) {
+      if (input.isVR) {
+        this.buddy.checkPalmPet([palms.left, palms.right], this.playerState);
+      } else if (input.petPressed) {
+        if (this.buddy.getPosition().distanceTo(playerPos) > 10) {
+          this.buddy.teleportNear(playerPos, 0);
+        }
+        this.buddy.petAndHelp(this.playerState, false);
+      }
+    }
+
     this.weapons.update(
       dt,
       colliders,
@@ -1853,7 +1997,34 @@ export class GameApp {
       clearPortalGrace: () => {
         this.portalGraceTimer = 0;
       },
-      getZombieCount: () => this.enemies.getAliveCount()
+      getZombieCount: () => this.enemies.getAliveCount(),
+      getBuddyState: () =>
+        this.buddy.getSnapshot(this.locomotion.getPlayerColliderPos()),
+      petBuddy: (isSuperBone = false) =>
+        this.buddy.petAndHelp(this.playerState, isSuperBone),
+      damageBuddy: (amount: number) => {
+        this.buddy.takeDamage(amount);
+        return this.buddy.getSnapshot(this.locomotion.getPlayerColliderPos());
+      },
+      focusBuddy: () => {
+        if (this.mainMenu.isVisible) this.startPlay('hub');
+        const groundY = this.world.getCollisionWorld().getGroundHeight(0, 6.0, 8, 0);
+        // Place Buddy cleanly on sunlit flat Hub plaza facing toward camera
+        this.buddy.teleportNear(new THREE.Vector3(-1.9, groundY, 7.3), 0);
+        const bp = this.buddy.getPosition();
+        const fwd = this.buddy.getForwardDirection().normalize();
+        // Dog's RIGHT side = fwd x up (where front-right leg is absent & large chestnut eye patch + ear sit!)
+        const dogRight = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
+        const camPos = bp
+          .clone()
+          .addScaledVector(fwd, 1.85)
+          .addScaledVector(dogRight, 1.35);
+        camPos.y = groundY;
+        const dx = bp.x - camPos.x;
+        const dz = bp.z - camPos.z;
+        const yaw = Math.atan2(-dx, -dz);
+        this.locomotion.teleport(camPos, yaw);
+      }
     };
   }
 }

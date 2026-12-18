@@ -377,16 +377,43 @@ export class VRHud {
       );
     }
 
-    // Status sub-line
+    // Status sub-line (shows Boxer Buddy status when active!)
     ctx.textAlign = 'center';
-    ctx.font = '700 16px "Fredoka", system-ui, sans-serif';
-    ctx.fillStyle = '#94a3b8';
-    const sub = snap.inPlane
-      ? '✈️ PLANE: TRIG=FIRE  STICK=STEER  GRIP=BAIL'
-      : snap.inTurret
-        ? '🔫 GATLING TURRET: TRIG=SPRAY  GRIP=EXIT'
-        : 'A: GRENADE  •  B: SMOKE  •  GRIP: INTERACT';
-    ctx.fillText(sub, w / 2, 288, w - 48);
+    ctx.font = '800 16px "Fredoka", system-ui, sans-serif';
+    if (snap.buddy && (snap.buddy.state === 'needs_help' || snap.buddy.state === 'dizzy')) {
+      ctx.fillStyle = '#ff8a80';
+      ctx.fillText(
+        `🐾 BUDDY NEEDS HELP (${Math.ceil(snap.buddy.hp)}%) — PET HIM!`,
+        w / 2,
+        288,
+        w - 40
+      );
+    } else if (snap.buddy && (snap.buddy.state === 'super_boost' || snap.buddy.boostTimer > 0)) {
+      ctx.fillStyle = '#ffd54f';
+      ctx.fillText(
+        `🐾⚡ SUPER GOOD BOY! (${Math.ceil(snap.buddy.boostTimer)}s) • HP ${Math.ceil(snap.buddy.hp)}%`,
+        w / 2,
+        288,
+        w - 40
+      );
+    } else if (snap.inPlane) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('✈️ PLANE: TRIG=FIRE  STICK=STEER  GRIP=BAIL', w / 2, 288, w - 48);
+    } else if (snap.inTurret) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('🔫 GATLING TURRET: TRIG=SPRAY  GRIP=EXIT', w / 2, 288, w - 48);
+    } else if (snap.buddy) {
+      ctx.fillStyle = '#7ef9ff';
+      ctx.fillText(
+        `🐾 BUDDY ${Math.ceil(snap.buddy.hp)}% (${snap.buddy.state.toUpperCase()}) • PAT HEAD TO BOOST`,
+        w / 2,
+        288,
+        w - 40
+      );
+    } else {
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('A: GRENADE  •  B: SMOKE  •  GRIP: INTERACT', w / 2, 288, w - 48);
+    }
 
     this.wristTex.needsUpdate = true;
   }
@@ -397,7 +424,10 @@ export class VRHud {
 
     if (snap.isVR) {
       this.wristRedrawCooldown -= dt;
-      const key = `${Math.ceil(snap.hp)}|${snap.crystals}|${snap.level}|${snap.activeWeapon}|${snap.ammoInMag}|${snap.shells}|${snap.upgradedGunCopies}|${snap.killsWithCurrentCopy}|${snap.grenades}|${snap.smokeBombs}|${snap.redScore}|${snap.blueScore}|${snap.inSafeZone}|${snap.inPlane}|${snap.inTurret}|${Math.ceil(snap.bossHp)}|${snap.waveNumber}|${snap.kills}|${this.comboCount}`;
+      const buddyKey = snap.buddy
+        ? `${Math.ceil(snap.buddy.hp)}:${snap.buddy.state}:${Math.ceil(snap.buddy.boostTimer)}`
+        : '';
+      const key = `${Math.ceil(snap.hp)}|${snap.crystals}|${snap.level}|${snap.activeWeapon}|${snap.ammoInMag}|${snap.shells}|${snap.upgradedGunCopies}|${snap.killsWithCurrentCopy}|${snap.grenades}|${snap.smokeBombs}|${snap.redScore}|${snap.blueScore}|${snap.inSafeZone}|${snap.inPlane}|${snap.inTurret}|${Math.ceil(snap.bossHp)}|${snap.waveNumber}|${snap.kills}|${this.comboCount}|${buddyKey}`;
       if (key !== this.lastWristKey && this.wristRedrawCooldown <= 0) {
         this.lastWristKey = key;
         this.wristRedrawCooldown = 0.08;

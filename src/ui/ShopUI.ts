@@ -16,6 +16,7 @@ export interface ShopUICallbacks {
   onBuyGrenades: () => { ok: boolean; message: string };
   onBuySmokes: () => { ok: boolean; message: string };
   onBuyMedPlush: () => { ok: boolean; message: string };
+  onBuySuperBone?: () => { ok: boolean; message: string };
   onSelectSkin: (skinId: string) => { ok: boolean; message: string };
   onUpgradeWeapon: () => { ok: boolean; message: string };
   onToggleHardcore?: () => void;
@@ -335,11 +336,12 @@ export class ShopUI {
           <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:18px;">
             <!-- Gear Column -->
             <div style="display:flex; flex-direction:column; gap:10px;">
-              <div style="font-weight:900; font-size:1.05rem; color:#7ef9ff; margin-bottom:2px;">🎒 AMMO & GEAR</div>
+              <div style="font-weight:900; font-size:1.05rem; color:#7ef9ff; margin-bottom:2px;">🎒 AMMO, GEAR & BUDDY TREATS</div>
               ${this.renderGearCard('buy-shells', '🔫 +24 Weapon Shells', `Current: ${state.shells} shells`, '💎 10')}
               ${this.renderGearCard('buy-grenades', '💣 +3 Cartoon Grenades', `Current: ${state.grenades} grenades`, '💎 15')}
               ${this.renderGearCard('buy-smokes', '💨 +3 Smoke Bombs', `Blinds enemies! Current: ${state.smokeBombs}`, '💎 15')}
               ${this.renderGearCard('buy-med', '❤️ Med Plush (+50 HP)', `HP: ${Math.ceil(state.hp)}/${state.maxHp}`, '💎 15')}
+              ${this.renderGearCard('buy-super-bone', '🦴 Boxer Super-Bone', 'Heals Buddy 100% + 20s Super Good Boy Mode!', '💎 15')}
             </div>
 
             <!-- Skins Column -->
@@ -461,6 +463,10 @@ export class ShopUI {
           this.runAction(this.callbacks.onBuySmokes());
         } else if (action === 'buy-med') {
           this.runAction(this.callbacks.onBuyMedPlush());
+        } else if (action === 'buy-super-bone') {
+          if (this.callbacks.onBuySuperBone) {
+            this.runAction(this.callbacks.onBuySuperBone());
+          }
         } else if (action === 'upgrade-weapon') {
           this.runAction(this.callbacks.onUpgradeWeapon());
         } else if (action === 'skin') {
@@ -578,13 +584,13 @@ export class ShopUI {
     const startY = this.feedbackMsg ? 228 : 182;
 
     if (this.activeTab === 'shop') {
-      // Left: Gear buttons
+      // Left: Gear & Buddy Treat buttons
       this.addVRButton(
         'buy-shells',
         38,
         startY,
         455,
-        82,
+        70,
         `🔫 +24 SHELLS (${state.shells}) — 💎 10`,
         '#f59e0b',
         () => this.runAction(this.callbacks.onBuyShells())
@@ -592,9 +598,9 @@ export class ShopUI {
       this.addVRButton(
         'buy-grenades',
         38,
-        startY + 96,
+        startY + 80,
         455,
-        82,
+        70,
         `💣 +3 GRENADES (${state.grenades}) — 💎 15`,
         '#ea580c',
         () => this.runAction(this.callbacks.onBuyGrenades())
@@ -602,9 +608,9 @@ export class ShopUI {
       this.addVRButton(
         'buy-smokes',
         38,
-        startY + 192,
+        startY + 160,
         455,
-        82,
+        70,
         `💨 +3 SMOKE BOMBS (${state.smokeBombs}) — 💎 15`,
         '#0891b2',
         () => this.runAction(this.callbacks.onBuySmokes())
@@ -612,12 +618,26 @@ export class ShopUI {
       this.addVRButton(
         'buy-med',
         38,
-        startY + 288,
+        startY + 240,
         455,
-        82,
+        70,
         `❤️ +50 HP MED PLUSH — 💎 15`,
         '#16a34a',
         () => this.runAction(this.callbacks.onBuyMedPlush())
+      );
+      this.addVRButton(
+        'buy-super-bone',
+        38,
+        startY + 320,
+        455,
+        70,
+        `🦴 BOXER SUPER-BONE (20s!) — 💎 15`,
+        '#ca8a04',
+        () => {
+          if (this.callbacks.onBuySuperBone) {
+            this.runAction(this.callbacks.onBuySuperBone());
+          }
+        }
       );
 
       // Right: Skins

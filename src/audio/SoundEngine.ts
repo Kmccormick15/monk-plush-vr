@@ -767,4 +767,36 @@ export class SoundEngine {
   public playButtonClick(): void {
     this.playTone('triangle', 640, 880, 0.045, 0.16, 0, 2000);
   }
+
+  /** Energetic cartoon Boxer WOOF! when guarding or charging an enemy */
+  public playDogBark(): void {
+    const j = 0.92 + Math.random() * 0.16;
+    // Warm Boxer chest-woof formant sweep + brief breathy bark snap
+    this.playTone('triangle', 290 * j, 155 * j, 0.13, 0.3, 0, 1250);
+    this.playTone('sine', 420 * j, 210 * j, 0.11, 0.2, 0.01);
+    this.playNoise(0.08, 'bandpass', 950 * j, 420, 0.18, 0.005, 1.5);
+  }
+
+  /** Cheerful double ARF-ARF! + sparkle chime when petted/helped or fetching loot */
+  public playDogHappyBark(): void {
+    const j = 0.95 + Math.random() * 0.1;
+    // Two bouncy playful happy yips
+    this.playTone('triangle', 380 * j, 520 * j, 0.09, 0.24, 0, 1650);
+    this.playTone('triangle', 520 * j, 310 * j, 0.07, 0.2, 0.06, 1500);
+    this.playNoise(0.055, 'bandpass', 1200, 650, 0.12, 0.01, 1.5);
+
+    this.playTone('triangle', 430 * j, 610 * j, 0.095, 0.25, 0.16, 1800);
+    this.playTone('triangle', 610 * j, 350 * j, 0.075, 0.2, 0.22, 1600);
+    this.playNoise(0.055, 'bandpass', 1300, 720, 0.12, 0.17, 1.5);
+
+    // Heartwarming sparkle chime!
+    this.playTone('sine', 880, 880, 0.16, 0.16, 0.26);
+    this.playTone('sine', 1318.5, 1318.5, 0.22, 0.14, 0.33);
+  }
+
+  /** Gentle soft downward whimper when Buddy gets bonked / needs help */
+  public playDogWhimper(): void {
+    this.playTone('sine', 640, 460, 0.22, 0.18, 0);
+    this.playTone('triangle', 580, 390, 0.26, 0.14, 0.14, 1400);
+  }
 }
