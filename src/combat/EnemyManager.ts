@@ -30,12 +30,14 @@ interface InternalZombie {
   bodyGroup: THREE.Object3D;
   questionSprite: THREE.Sprite;
   hpBarFill: THREE.Mesh;
+  hpBarFillMat: THREE.MeshBasicMaterial;
   hpBarGroup: THREE.Group;
   primaryColor: number;
   baseScale: number;
   hopPhase: number;
   attackCooldown: number;
   hitFlashTimer: number;
+  hitStaggerTimer: number;
   wanderAngle: number;
   wanderTimer: number;
   groanTimer: number;
@@ -52,6 +54,7 @@ interface InternalZombie {
 const GRAVITY = 22;
 const RAGDOLL_DURATION = 0.65;
 const CHECKPOINT_LEVELS: Array<33 | 50 | 90> = [33, 50, 90];
+const HP_BAR_INNER_WIDTH = 1.1;
 
 function createQuestionTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -85,6 +88,7 @@ export class EnemyManager {
   private mode: GameMode = 'hub';
   private waveNumber = 0;
   private waveDelayTimer = 0;
+  private recycleCheckTimer = 0;
   private customSpawnPoints: THREE.Vector3[] = [];
   private questionTex: THREE.CanvasTexture;
 
@@ -138,16 +142,17 @@ export class EnemyManager {
   ): void {
     this.clear();
     this.mode = mode;
+    this.recycleCheckTimer = 0;
     if (spawnPoints && spawnPoints.length > 0) {
       this.setSpawnPoints(spawnPoints);
     }
 
     if (mode === 'adventure') {
       this.waveNumber = Math.max(1, Math.floor((playerState.level - 1) / 10) + 1);
-      this.waveDelayTimer = 1.2;
+      this.waveDelayTimer = 0.65;
     } else if (mode === 'zombies') {
       this.waveNumber = 1;
-      this.waveDelayTimer = 1.2;
+      this.waveDelayTimer = 0.85;
     } else {
       this.waveNumber = 0;
       this.waveDelayTimer = 0;
@@ -175,17 +180,20 @@ export class EnemyManager {
 
     for (const cp of CHECKPOINT_LEVELS) {
       if (prevLevel < cp && nextLevel >= cp) {
+        // Refill generous shells at every checkpoint!
+        this.weaponSystem.refillCheckpointAmmo(playerState, 40);
+
         if (playerState.hardcoreNoCheckpoints) {
           this.callbacks.onNotify?.(
-            `Level ${cp} reached! (HARDCORE MODE — No Checkpoint Saved!)`,
+            `Level ${cp} reached! +40 Shells (HARDCORE — No Checkpoint Saved!)`,
             'warn'
           );
         } else {
           playerState.checkpointLevel = cp;
           const cpLabel =
             cp === 50
-              ? 'HALFWAY CHECKPOINT SAVED (LV 50)!'
-              : `CHECKPOINT SAVED (LV ${cp})!`;
+              ? 'HALFWAY CHECKPOINT SAVED (LV 50)! +40 SHELLS'
+              : `CHECKPOINT SAVED (LV ${cp})! +40 SHELLS`;
           this.callbacks.onCheckpointReached?.(cp);
           this.callbacks.onNotify?.(cpLabel, 'good');
           if (popupPos) {
@@ -236,6 +244,7 @@ export class EnemyManager {
     rightArm: THREE.Group;
     questionSprite: THREE.Sprite;
     hpBarFill: THREE.Mesh;
+    hpBarFillMat: THREE.MeshBasicMaterial;
     hpBarGroup: THREE.Group;
     primaryColor: number;
     baseScale: number;
@@ -295,7 +304,7 @@ export class EnemyManager {
     belly.position.set(0, 0.66, 0.25);
     bodyGroup.add(belly);
 
-    // Cartoon cross-stitches across plush belly!
+    // Cartoon cross-stitches across plush belly
     for (let i = -1; i <= 1; i++) {
       const st = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.025, 0.03), stitchMat);
       st.position.set(i * 0.14, 0.54 + Math.abs(i) * 0.04, 0.44);
@@ -318,7 +327,6 @@ export class EnemyManager {
     }
 
     if (kind === 'shambler') {
-      // Cute stitched forehead patchwork band-aid!
       const patch = new THREE.Mesh(
         new THREE.BoxGeometry(0.22, 0.12, 0.04),
         new THREE.MeshLambertMaterial({ color: 0xffcc80 })
@@ -327,7 +335,6 @@ export class EnemyManager {
       patch.rotation.z = -0.25;
       bodyGroup.add(patch);
     } else if (kind === 'runner') {
-      // Electric 4-spike glowing cyan CRYSTAL MOHAWK!
       const spikeMat = new THREE.MeshBasicMaterial({ color: 0x00e5ff });
       for (let i = 0; i < 4; i++) {
         const spike = new THREE.Mesh(
@@ -338,14 +345,12 @@ export class EnemyManager {
         spike.rotation.x = -0.28 * i;
         bodyGroup.add(spike);
       }
-      // Glowing electric cheek bolts
       for (const side of [-1, 1]) {
         const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), spikeMat);
         cheek.position.set(side * 0.28, 1.24, 0.33);
         bodyGroup.add(cheek);
       }
     } else if (kind === 'brute') {
-      // Armored Brute: chunky orange shoulder pauldrons + ICONIC HORNED HELMET!
       const padGeo = new THREE.BoxGeometry(0.32, 0.24, 0.36);
       const padL = new THREE.Mesh(padGeo, bellyMat);
       padL.position.set(-0.52, 0.98, 0);
@@ -370,7 +375,6 @@ export class EnemyManager {
       helmetRim.position.set(0, 1.44, 0.04);
       bodyGroup.add(helmetRim);
 
-      // Curved Viking Horns!
       for (const side of [-1, 1]) {
         const hornBase = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.42, 7), hornMat);
         hornBase.position.set(side * 0.48, 1.66, 0.06);
@@ -380,7 +384,7 @@ export class EnemyManager {
       }
     }
 
-    // Expressive goofy mismatched glowing cartoon button eyes with pupils!
+    // Expressive goofy mismatched glowing cartoon button eyes with pupils
     const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.115, 8, 8), eyeMat);
     eyeL.position.set(-0.15, 1.4, 0.38);
     const pupL = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 6), pupilMat);
@@ -392,7 +396,7 @@ export class EnemyManager {
     pupR.position.set(0.17, 1.36, 0.46);
     bodyGroup.add(eyeL, pupL, eyeR, pupR);
 
-    // Big goofy stitched grin + 2 buck cartoon teeth!
+    // Big goofy stitched grin + 2 buck cartoon teeth
     const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.065, 0.05), stitchMat);
     mouth.position.set(0, 1.18, 0.39);
     mouth.rotation.z = 0.07;
@@ -404,7 +408,7 @@ export class EnemyManager {
       bodyGroup.add(tooth);
     }
 
-    // Articulated flailing stitched zombie plush arms with round paws!
+    // Articulated flailing stitched zombie plush arms with round paws
     const armGeo = new THREE.CapsuleGeometry(0.125, 0.46, 5, 8);
     armGeo.rotateX(Math.PI / 2);
     const pawGeo = new THREE.SphereGeometry(0.15, 8, 8);
@@ -441,25 +445,34 @@ export class EnemyManager {
       depthTest: false
     });
     const questionSprite = new THREE.Sprite(qMat);
-    questionSprite.position.set(0, 2.3 * baseScale, 0);
+    questionSprite.position.set(0, 2.48 * baseScale, 0);
     questionSprite.scale.set(0.78, 0.78, 1);
     questionSprite.visible = false;
     root.add(questionSprite);
 
-    // Compact floating HP bar
+    // Crisp ALWAYS-VISIBLE floating 3D Health Bar above every zombie's head (green -> yellow -> red!)
     const hpBarGroup = new THREE.Group();
-    hpBarGroup.position.set(0, 2.02 * baseScale, 0);
+    hpBarGroup.position.set(0, 2.12 * baseScale, 0);
+    const border = new THREE.Mesh(
+      new THREE.PlaneGeometry(HP_BAR_INNER_WIDTH + 0.12, 0.22),
+      new THREE.MeshBasicMaterial({ color: 0x110c1c, side: THREE.DoubleSide })
+    );
     const bg = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.98, 0.13),
-      new THREE.MeshBasicMaterial({ color: 0x1b1429, side: THREE.DoubleSide })
+      new THREE.PlaneGeometry(HP_BAR_INNER_WIDTH + 0.04, 0.16),
+      new THREE.MeshBasicMaterial({ color: 0x312842, side: THREE.DoubleSide })
     );
+    bg.position.z = 0.005;
+    const hpBarFillMat = new THREE.MeshBasicMaterial({
+      color: 0x00e676,
+      side: THREE.DoubleSide
+    });
     const hpBarFill = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.92, 0.085),
-      new THREE.MeshBasicMaterial({ color: 0x76ff03, side: THREE.DoubleSide })
+      new THREE.PlaneGeometry(HP_BAR_INNER_WIDTH, 0.12),
+      hpBarFillMat
     );
-    hpBarFill.position.z = 0.01;
-    hpBarGroup.add(bg, hpBarFill);
-    hpBarGroup.visible = false;
+    hpBarFill.position.z = 0.012;
+    hpBarGroup.add(border, bg, hpBarFill);
+    hpBarGroup.visible = true; // ALWAYS visible so Nolan sees every single shot chunk HP down!
     root.add(hpBarGroup);
 
     return {
@@ -469,6 +482,7 @@ export class EnemyManager {
       rightArm,
       questionSprite,
       hpBarFill,
+      hpBarFillMat,
       hpBarGroup,
       primaryColor,
       baseScale,
@@ -490,10 +504,15 @@ export class EnemyManager {
     parts.root.position.copy(pos);
     this.root.add(parts.root);
 
-    const baseHp = kind === 'brute' ? 150 : kind === 'runner' ? 48 : 68;
-    const maxHp = Math.round(baseHp * (1 + (waveScale - 1) * 0.12));
-    const speed = kind === 'runner' ? 6.6 : kind === 'brute' ? 3.5 : 4.4;
-    const radius = kind === 'brute' ? 1.02 : kind === 'runner' ? 0.66 : 0.74;
+    // Snappy, punchy HP values (zero bullet sponges!)
+    // Shambler: 36 HP (2 shots Acorn Pistol, 1 shot Banana Shotgun!)
+    // Runner: 28 HP (fast & squishy!)
+    // Brute: 75 HP (chunky armor, fun & rewarding!)
+    const baseHp = kind === 'brute' ? 75 : kind === 'runner' ? 28 : 36;
+    const scaleMult = 1 + Math.min(0.45, Math.max(0, waveScale - 1) * 0.06);
+    const maxHp = Math.round(baseHp * scaleMult);
+    const speed = kind === 'runner' ? 6.2 : kind === 'brute' ? 3.5 : 4.3;
+    const radius = kind === 'brute' ? 1.05 : kind === 'runner' ? 0.72 : 0.8;
 
     const entity: EnemyEntity = {
       id,
@@ -505,7 +524,7 @@ export class EnemyManager {
       hp: maxHp,
       maxHp,
       radius,
-      speed: speed + Math.min(1.6, (waveScale - 1) * 0.15),
+      speed: speed + Math.min(1.4, (waveScale - 1) * 0.12),
       alive: true,
       carryingWeapon,
       confusedTimer: 0
@@ -518,12 +537,14 @@ export class EnemyManager {
       bodyGroup: parts.bodyGroup,
       questionSprite: parts.questionSprite,
       hpBarFill: parts.hpBarFill,
+      hpBarFillMat: parts.hpBarFillMat,
       hpBarGroup: parts.hpBarGroup,
       primaryColor: parts.primaryColor,
       baseScale: parts.baseScale,
       hopPhase: Math.random() * Math.PI * 2,
       attackCooldown: 0.6,
       hitFlashTimer: 0,
+      hitStaggerTimer: 0,
       wanderAngle: Math.random() * Math.PI * 2,
       wanderTimer: 0,
       groanTimer: 2 + Math.random() * 5,
@@ -552,12 +573,47 @@ export class EnemyManager {
     z.entity.velocity.add(impulse);
   }
 
+  /**
+   * Returns zone-aware spawn points sorted by relevance to the player's current climb position
+   * (so Zone 1 Pinepeak Slopes, Zone 2 Amethyst Cliffs, AND Zone 3 Skybridge Ruins ALWAYS have
+   * lively Plush-Zombies right ahead of Nolan!).
+   */
+  private getZoneAwareSpawnPoints(
+    playerPos: THREE.Vector3,
+    safeZones: ColliderBox[]
+  ): THREE.Vector3[] {
+    if (this.customSpawnPoints.length === 0) return [];
+
+    const valid = this.customSpawnPoints.filter(
+      (pt) => !this.isInsideAnyBox(pt, safeZones, 1.5)
+    );
+    if (valid.length === 0) return [];
+
+    if (this.mode !== 'adventure') {
+      return valid;
+    }
+
+    // Adventure mountain climbs along -Z (z from -36 down to -225).
+    // Prefer points slightly ahead of playerPos.z (window: [playerPos.z - 65, playerPos.z + 18])!
+    const aheadPool = valid.filter(
+      (pt) => pt.z <= playerPos.z + 18 && pt.z >= playerPos.z - 68
+    );
+
+    const pool = aheadPool.length >= 2 ? aheadPool : valid;
+    const idealZ = playerPos.z - 18;
+    return [...pool].sort((a, b) => {
+      const distA = Math.abs(a.z - idealZ) + Math.abs(a.y - playerPos.y) * 1.4;
+      const distB = Math.abs(b.z - idealZ) + Math.abs(b.y - playerPos.y) * 1.4;
+      return distA - distB;
+    });
+  }
+
   private spawnWave(wave: number, playerPos: THREE.Vector3, colliders: ColliderBox[]): void {
     const isSurvival = this.mode === 'zombies';
-    const shamblerCount = Math.min(8, 2 + Math.floor(wave * 0.8));
-    const runnerCount = wave >= 2 ? Math.min(5, Math.floor(wave * 0.55)) : 1;
+    const shamblerCount = Math.min(7, 3 + Math.floor(wave * 0.7));
+    const runnerCount = wave >= 2 ? Math.min(4, Math.floor(wave * 0.5)) : 1;
     const bruteCount =
-      wave >= 2 || isSurvival ? Math.min(3, Math.floor((wave + 1) / 3) + (wave >= 2 ? 1 : 0)) : 0;
+      wave >= 2 || isSurvival ? Math.min(3, Math.floor((wave + 1) / 3) + 1) : 1;
 
     const queue: Array<'shambler' | 'runner' | 'brute'> = [];
     for (let i = 0; i < shamblerCount; i++) queue.push('shambler');
@@ -565,15 +621,31 @@ export class EnemyManager {
     for (let i = 0; i < bruteCount; i++) queue.push('brute');
 
     const safeZones = colliders.filter((c) => c.tag === 'safezone');
+    const zoneSpawns = this.getZoneAwareSpawnPoints(playerPos, safeZones);
 
     for (let i = 0; i < queue.length; i++) {
-      const spawnPos = this.chooseSpawnPosition(i, playerPos, safeZones);
+      const spawnPos = this.chooseSpawnPosition(i, playerPos, safeZones, zoneSpawns);
       this.spawnZombie(queue[i], spawnPos, wave);
+    }
+
+    // In adventure mode, also ensure Zone 2 & Zone 3 always have forward guards waiting up the trail
+    // so climbing ahead NEVER feels empty even before finishing Zone 1!
+    if (this.mode === 'adventure' && this.customSpawnPoints.length >= 10) {
+      const farAheadSpawns = this.customSpawnPoints.filter(
+        (pt) => pt.z < playerPos.z - 55 && !this.isInsideAnyBox(pt, safeZones, 1.5)
+      );
+      const guardCount = Math.min(3, farAheadSpawns.length);
+      for (let g = 0; g < guardCount; g++) {
+        const pt = farAheadSpawns[Math.floor((g * farAheadSpawns.length) / guardCount)];
+        const kind: 'shambler' | 'runner' | 'brute' =
+          g === guardCount - 1 ? 'brute' : g % 2 === 0 ? 'shambler' : 'runner';
+        this.spawnZombie(kind, pt.clone(), wave);
+      }
     }
 
     const label =
       this.mode === 'adventure'
-        ? `CRYSTAL MOUNTAIN WAVE ${wave} — CLEAR TO LEVEL UP!`
+        ? `CRYSTAL MOUNTAIN WAVE ${wave} — BLAST THE PLUSH-ZOMBIES!`
         : `ZOMBIE SURVIVAL WAVE ${wave}! (${queue.length} PLUSH-ZOMBIES)`;
     this.callbacks.onNotify?.(label, 'info');
   }
@@ -581,14 +653,20 @@ export class EnemyManager {
   private chooseSpawnPosition(
     index: number,
     playerPos: THREE.Vector3,
-    safeZones: ColliderBox[]
+    safeZones: ColliderBox[],
+    preferredPool?: THREE.Vector3[]
   ): THREE.Vector3 {
-    if (this.customSpawnPoints.length > 0) {
-      const base = this.customSpawnPoints[index % this.customSpawnPoints.length];
+    const pool =
+      preferredPool && preferredPool.length > 0
+        ? preferredPool
+        : this.getZoneAwareSpawnPoints(playerPos, safeZones);
+
+    if (pool.length > 0) {
+      const base = pool[index % pool.length];
       const jitter = new THREE.Vector3(
-        (Math.random() - 0.5) * 4,
+        (Math.random() - 0.5) * 3.5,
         0,
-        (Math.random() - 0.5) * 4
+        (Math.random() - 0.5) * 3.5
       );
       const candidate = base.clone().add(jitter);
       if (!this.isInsideAnyBox(candidate, safeZones, 1.5)) {
@@ -598,7 +676,7 @@ export class EnemyManager {
 
     for (let attempt = 0; attempt < 10; attempt++) {
       const angle = ((index + attempt * 0.7) / 6) * Math.PI * 2 + Math.random() * 0.5;
-      const dist = 14 + Math.random() * 8;
+      const dist = 12 + Math.random() * 8;
       const pos = new THREE.Vector3(
         playerPos.x + Math.cos(angle) * dist,
         Math.max(0.1, playerPos.y),
@@ -609,7 +687,46 @@ export class EnemyManager {
       }
     }
 
-    return new THREE.Vector3(playerPos.x + 18, Math.max(0.1, playerPos.y), playerPos.z + 12);
+    return new THREE.Vector3(
+      playerPos.x + 14,
+      Math.max(0.1, playerPos.y),
+      playerPos.z - 14
+    );
+  }
+
+  /**
+   * Recycles zombies left far behind the player (>42m behind in Adventure climb or fallen into void)
+   * onto the nearest spawn points right ahead of the player so the mountain is NEVER empty!
+   */
+  private recycleStrandedZombies(
+    playerPos: THREE.Vector3,
+    safeZones: ColliderBox[]
+  ): void {
+    if (this.mode !== 'adventure') return;
+    const zoneSpawns = this.getZoneAwareSpawnPoints(playerPos, safeZones);
+    if (zoneSpawns.length === 0) return;
+
+    let spawnIdx = 0;
+    for (const z of this.zombies) {
+      if (!z.entity.alive) continue;
+      const e = z.entity;
+      const tooFarBehind = e.position.z > playerPos.z + 42;
+      const fellInVoid = e.position.y < -15;
+      const wayTooFar = e.position.distanceTo(playerPos) > 78 && e.position.z > playerPos.z + 20;
+
+      if (tooFarBehind || fellInVoid || wayTooFar) {
+        const nextPt = zoneSpawns[spawnIdx % zoneSpawns.length];
+        spawnIdx++;
+        e.position.set(
+          nextPt.x + (Math.random() - 0.5) * 3.0,
+          nextPt.y + 0.3,
+          nextPt.z + (Math.random() - 0.5) * 3.0
+        );
+        e.velocity.set(0, 0, 0);
+        e.mesh.position.copy(e.position);
+        this.vfx.spawnShockwave(e.position, z.primaryColor, 1.8, 0.3);
+      }
+    }
   }
 
   private isInsideAnyBox(pos: THREE.Vector3, boxes: ColliderBox[], pad = 0): boolean {
@@ -629,17 +746,17 @@ export class EnemyManager {
   }
 
   private resolveGroundHeight(pos: THREE.Vector3, colliders: ColliderBox[]): number {
-    let bestY = 0;
+    let bestY = -30;
     for (let i = 0; i < colliders.length; i++) {
       const b = colliders[i];
       if (b.tag === 'safezone' || b.tag === 'portal') continue;
       if (pos.x >= b.min.x && pos.x <= b.max.x && pos.z >= b.min.z && pos.z <= b.max.z) {
-        if (b.max.y <= pos.y + 1.6 && b.max.y > bestY) {
+        if (b.max.y <= pos.y + 1.8 && b.max.y > bestY) {
           bestY = b.max.y;
         }
       }
     }
-    return bestY;
+    return bestY > -25 ? bestY : 0;
   }
 
   private finishRagdollPop(z: InternalZombie): void {
@@ -656,7 +773,7 @@ export class EnemyManager {
       );
     }
 
-    // Spawn bouncing loot right where the Plush-Zombie popped!
+    // Spawn bouncing loot right where the Plush-Zombie popped (generous +30 shells!)
     const dropPos = z.entity.position.clone();
     if (z.entity.kind === 'brute') {
       this.weaponSystem.spawnLootDrop(
@@ -675,8 +792,8 @@ export class EnemyManager {
       const roll = Math.random();
       if (z.pendingLootPlayerHp < 65 && roll < 0.3) {
         this.weaponSystem.spawnLootDrop(dropPos, 'medkit', undefined, 35);
-      } else if (roll < 0.6) {
-        this.weaponSystem.spawnLootDrop(dropPos, 'shells', undefined, 16);
+      } else if (roll < 0.65) {
+        this.weaponSystem.spawnLootDrop(dropPos, 'shells', undefined, 30);
       } else {
         this.weaponSystem.spawnLootDrop(dropPos, 'crystals', undefined, 12);
       }
@@ -691,21 +808,51 @@ export class EnemyManager {
     playerState: PlayerState
   ): void {
     if (!z.entity.alive) return;
-    z.entity.hp -= damage;
-    z.hitFlashTimer = 0.13;
+    const dmg = Math.max(1, Math.round(damage));
+    z.entity.hp -= dmg;
+
+    // 1. Bright white/yellow emissive hit-flash (140ms!)
+    z.hitFlashTimer = 0.14;
+    z.hitStaggerTimer = 0.18;
     for (const mat of z.flashMaterials) {
       mat.color.setHex(0xffffff);
+      mat.emissive.setHex(0xffeb3b);
+      mat.emissiveIntensity = 0.95;
     }
 
-    // Update HP bar
+    // 2. Physical knockback stagger & hop bounce on EVERY bullet hit!
+    const pushAway = this.tmpVec.subVectors(z.entity.position, hitPos);
+    pushAway.y = 0;
+    if (pushAway.lengthSq() > 0.001) {
+      pushAway.normalize();
+      z.entity.velocity.x += pushAway.x * 4.2;
+      z.entity.velocity.z += pushAway.z * 4.2;
+    }
+    z.entity.velocity.y = Math.max(z.entity.velocity.y, 2.8);
+
+    // 3. Update floating 3D Health Bar (Green -> Yellow -> Red!)
     const ratio = Math.max(0, z.entity.hp / z.entity.maxHp);
     z.hpBarGroup.visible = true;
     z.hpBarFill.scale.x = Math.max(0.01, ratio);
-    z.hpBarFill.position.x = -(1 - ratio) * 0.46;
+    z.hpBarFill.position.x = -(1 - ratio) * (HP_BAR_INNER_WIDTH * 0.5);
+    if (ratio > 0.6) {
+      z.hpBarFillMat.color.setHex(0x00e676); // Green
+    } else if (ratio > 0.3) {
+      z.hpBarFillMat.color.setHex(0xffeb3b); // Yellow
+    } else {
+      z.hpBarFillMat.color.setHex(0xff1744); // Red
+    }
 
-    // Fluffy plushie stuffing puffs + bright hit sparks!
-    this.vfx.spawnHitSparks(hitPos, z.primaryColor, 6);
+    // 4. Crisp floating damage number + sparks + fluffy plushie stuffing puffs on EVERY hit!
+    this.vfx.spawnHitSparks(hitPos, 0xffeb3b, 8);
     this.vfx.spawnStuffingPuffs(hitPos, 5, z.primaryColor);
+    const isBigHit = dmg >= 40;
+    this.vfx.spawnPopup(
+      hitPos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.4, 0.75, 0)),
+      isBigHit ? `CRIT -${dmg}!` : `-${dmg}`,
+      isBigHit ? '#ffd54f' : '#ff5252',
+      isBigHit ? 1.1 : 0.88
+    );
 
     if (z.entity.hp <= 0) {
       // ENTER HILARIOUS SPIN-LAUNCH RAGDOLL KO!
@@ -716,12 +863,6 @@ export class EnemyManager {
       z.hpBarGroup.visible = false;
       z.questionSprite.visible = false;
 
-      // Keep flashing bright white on KO impact!
-      for (const mat of z.flashMaterials) {
-        mat.color.setHex(0xffffff);
-      }
-
-      // Spin-launch head-over-heels away from the impact!
       const away = this.tmpVec.subVectors(z.entity.position, hitPos);
       away.y = 0;
       if (away.lengthSq() < 0.01) {
@@ -731,7 +872,10 @@ export class EnemyManager {
       const launchSpd = source === 'explosion' ? 13.5 : 8.5;
       z.entity.velocity.x += away.x * launchSpd;
       z.entity.velocity.z += away.z * launchSpd;
-      z.entity.velocity.y = Math.max(z.entity.velocity.y, source === 'explosion' ? 12.5 : 8.8);
+      z.entity.velocity.y = Math.max(
+        z.entity.velocity.y,
+        source === 'explosion' ? 12.5 : 8.8
+      );
 
       z.ragdollRotVel.set(
         (Math.random() > 0.5 ? 1 : -1) * (12 + Math.random() * 6),
@@ -741,7 +885,7 @@ export class EnemyManager {
 
       const deathPos = z.entity.position.clone().add(new THREE.Vector3(0, 1.0, 0));
       this.vfx.spawnStuffingPuffs(deathPos, 10, z.primaryColor);
-      if (source === 'explosion' || damage >= 60) {
+      if (source === 'explosion' || dmg >= 45) {
         this.vfx.spawnComicPop(
           deathPos.clone().add(new THREE.Vector3(0, 0.7, 0)),
           source === 'explosion' ? 'LAUNCHED!' : 'BONK!',
@@ -750,7 +894,6 @@ export class EnemyManager {
         );
       }
 
-      // Immediately register player kill credit & combo streak!
       const crystalReward =
         z.entity.kind === 'brute' ? 20 : z.entity.kind === 'runner' ? 12 : 10;
       if (source === 'player' || source === 'explosion' || source === 'red') {
@@ -820,13 +963,13 @@ export class EnemyManager {
         z.bodyGroup.rotation.y += z.ragdollRotVel.y * clampedDt;
         z.bodyGroup.rotation.z += z.ragdollRotVel.z * clampedDt;
 
-        // Flash bright white alternating with plush color as it tumbles!
         const flashWhite = Math.sin(z.ragdollTimer * 42) > 0;
         for (let m = 0; m < z.flashMaterials.length; m++) {
           z.flashMaterials[m].color.setHex(flashWhite ? 0xffffff : z.baseColors[m]);
+          z.flashMaterials[m].emissive.setHex(flashWhite ? 0xffeb3b : 0x000000);
+          z.flashMaterials[m].emissiveIntensity = flashWhite ? 0.8 : 0;
         }
 
-        // Trail plushie stuffing puffs mid-air!
         z.ragdollPuffAccum += clampedDt;
         if (z.ragdollPuffAccum >= 0.09) {
           z.ragdollPuffAccum = 0;
@@ -838,6 +981,15 @@ export class EnemyManager {
           this.zombies.splice(i, 1);
         }
         continue;
+      }
+    }
+
+    // Periodically recycle stranded/behind-player zombies ahead on the mountain!
+    if (this.mode === 'adventure') {
+      this.recycleCheckTimer -= clampedDt;
+      if (this.recycleCheckTimer <= 0) {
+        this.recycleCheckTimer = 1.0;
+        this.recycleStrandedZombies(playerPos, safeZones);
       }
     }
 
@@ -857,6 +1009,7 @@ export class EnemyManager {
             const bonus = 15 + this.waveNumber * 5;
             playerState.crystals += bonus;
             playerState.hp = Math.min(playerState.maxHp, playerState.hp + 15);
+            this.weaponSystem.refillCheckpointAmmo(playerState, 30);
             this.vfx.spawnPopup(
               playerPos.clone().add(new THREE.Vector3(0, 2.1, 0)),
               `WAVE ${this.waveNumber} CLEARED! +${bonus} CRYSTALS`,
@@ -865,7 +1018,7 @@ export class EnemyManager {
             );
           }
           this.waveNumber++;
-          this.waveDelayTimer = 2.6;
+          this.waveDelayTimer = 2.2;
         }
       }
     }
@@ -880,8 +1033,14 @@ export class EnemyManager {
         if (z.hitFlashTimer <= 0) {
           for (let m = 0; m < z.flashMaterials.length; m++) {
             z.flashMaterials[m].color.setHex(z.baseColors[m]);
+            z.flashMaterials[m].emissive.setHex(0x000000);
+            z.flashMaterials[m].emissiveIntensity = 0;
           }
         }
+      }
+
+      if (z.hitStaggerTimer > 0) {
+        z.hitStaggerTimer = Math.max(0, z.hitStaggerTimer - clampedDt);
       }
 
       z.groanTimer -= clampedDt;
@@ -892,7 +1051,7 @@ export class EnemyManager {
         }
       }
 
-      // Smoke Bomb line-of-sight obscuration!
+      // Smoke Bomb line-of-sight obscuration
       const zombieEye = this.tmpVec.copy(e.position).add(new THREE.Vector3(0, 1.2, 0));
       const obscured = this.throwables.isObscuredBySmoke(zombieEye, playerPos);
       if (obscured) {
@@ -905,7 +1064,7 @@ export class EnemyManager {
       z.questionSprite.visible = isConfused;
       if (isConfused) {
         z.questionSprite.position.y =
-          2.3 * z.baseScale + Math.sin(z.hopPhase * 2) * 0.15;
+          2.48 * z.baseScale + Math.sin(z.hopPhase * 2) * 0.15;
       }
 
       // Movement AI
@@ -916,7 +1075,11 @@ export class EnemyManager {
       let desiredVx = 0;
       let desiredVz = 0;
 
-      if (isConfused || playerState.inSafeZone) {
+      if (z.hitStaggerTimer > 0) {
+        // Brief knockback stagger recoil!
+        desiredVx = e.velocity.x * 0.85;
+        desiredVz = e.velocity.z * 0.85;
+      } else if (isConfused || playerState.inSafeZone || distXZ > 36) {
         z.wanderTimer -= clampedDt;
         if (z.wanderTimer <= 0) {
           z.wanderTimer = 1.4 + Math.random() * 1.4;
@@ -984,34 +1147,33 @@ export class EnemyManager {
         if (e.velocity.y < 0) e.velocity.y = 0;
       }
 
-      // Squash-and-stretch bouncy cartoon hop + flailing arms!
+      // Squash-and-stretch bouncy cartoon hop + hit stagger squash!
       const moveSpeed = Math.hypot(e.velocity.x, e.velocity.z);
       z.hopPhase += clampedDt * (4.8 + moveSpeed * 1.25);
       const hopSin = Math.abs(Math.sin(z.hopPhase));
       const bounceY = hopSin * 0.32;
       z.bodyGroup.position.y = bounceY;
       z.bodyGroup.rotation.z = Math.sin(z.hopPhase) * 0.13;
-      z.bodyGroup.rotation.x = e.kind === 'runner' ? 0.16 : 0.04;
+      z.bodyGroup.rotation.x =
+        z.hitStaggerTimer > 0 ? -0.28 : e.kind === 'runner' ? 0.16 : 0.04;
 
-      // Juicy squash-and-stretch!
-      const stretchY = z.baseScale * (0.92 + hopSin * 0.18);
-      const squashXZ = z.baseScale * (1.06 - hopSin * 0.1);
+      const staggerSquash = z.hitStaggerTimer > 0 ? 0.22 : 0;
+      const stretchY = z.baseScale * (0.92 + hopSin * 0.18 - staggerSquash);
+      const squashXZ = z.baseScale * (1.06 - hopSin * 0.1 + staggerSquash * 1.1);
       z.bodyGroup.scale.set(squashXZ, stretchY, squashXZ);
 
-      // Animated flailing stitched arms!
       z.leftArm.rotation.x = Math.sin(z.hopPhase * 1.4) * 0.45 - 0.18;
       z.leftArm.rotation.z = 0.15 + Math.cos(z.hopPhase) * 0.18;
       z.rightArm.rotation.x = -Math.sin(z.hopPhase * 1.4) * 0.45 - 0.18;
       z.rightArm.rotation.z = -0.15 - Math.cos(z.hopPhase) * 0.18;
 
-      if (moveSpeed > 0.25) {
+      if (moveSpeed > 0.25 && z.hitStaggerTimer <= 0) {
         e.mesh.rotation.y = Math.atan2(e.velocity.x, e.velocity.z);
       }
       e.mesh.position.copy(e.position);
 
-      if (z.hpBarGroup.visible) {
-        z.hpBarGroup.lookAt(playerPos.x, e.position.y + 2, playerPos.z);
-      }
+      // Always billboard floating HP bar cleanly toward player!
+      z.hpBarGroup.lookAt(playerPos.x, e.position.y + 2.1 * z.baseScale, playerPos.z);
 
       // Melee attack
       if (z.attackCooldown > 0) {
@@ -1025,7 +1187,7 @@ export class EnemyManager {
       ) {
         if (z.attackCooldown <= 0) {
           z.attackCooldown = e.kind === 'runner' ? 0.95 : 1.3;
-          const dmg = e.kind === 'brute' ? 18 : e.kind === 'runner' ? 10 : 12;
+          const dmg = e.kind === 'brute' ? 16 : e.kind === 'runner' ? 9 : 11;
           this.callbacks.onPlayerDamage?.(dmg, e.position.clone());
           this.vfx.spawnHitSparks(
             e.position.clone().add(new THREE.Vector3(0, 1.1, 0)),

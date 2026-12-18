@@ -561,7 +561,10 @@ export class DesktopHud {
     // Interact prompt
     if (snap.nearbyInteractable) {
       this.interactPromptEl.style.display = 'block';
-      this.interactPromptEl.textContent = `[E] ${snap.nearbyInteractable.label}`;
+      const isPortal = snap.nearbyInteractable.kind === 'portal';
+      this.interactPromptEl.textContent = isPortal
+        ? `🌀 WALK IN or [E]: ${snap.nearbyInteractable.label}`
+        : `[E] ${snap.nearbyInteractable.label}`;
     } else {
       this.interactPromptEl.style.display = 'none';
     }

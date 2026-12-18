@@ -434,13 +434,39 @@ export class BossArena {
     retSign.rotation.y = Math.PI;
     retGroup.add(retSign);
 
+    // 2 Free Ammo & Health Supply Crates flanking player spawn in Boss Arena so you never run dry!
+    for (const side of [-1, 1]) {
+      const sx = side * 14;
+      const sz = 16;
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.85, 1.0), this.goldMat);
+      crate.position.set(sx, 0.45, sz);
+      this.group.add(crate);
+
+      const glow = new THREE.Mesh(
+        new THREE.RingGeometry(0.95, 1.35, 16),
+        new THREE.MeshBasicMaterial({ color: 0x00ff88, side: THREE.DoubleSide })
+      );
+      glow.rotation.x = -Math.PI / 2;
+      glow.position.set(sx, 0.08, sz);
+      this.group.add(glow);
+
+      this.interactables.push({
+        id: `boss_supply_${side > 0 ? 'R' : 'L'}`,
+        kind: 'loot',
+        position: new THREE.Vector3(sx, 1.0, sz),
+        radius: 3.4,
+        label: 'Boss Arena Ammo (+40) & Heal!',
+        payload: { refillAmmo: 40, healHp: 50, isSupplyPad: true, autoEnter: true }
+      });
+    }
+
     this.interactables.push({
       id: 'boss_return_hub',
       kind: 'portal',
       position: new THREE.Vector3(0, 1.6, 28.2),
-      radius: 3.3,
-      label: 'Return to Mountain Hub',
-      payload: { targetMode: 'hub' }
+      radius: 3.6,
+      label: 'WALK IN → Return to Mountain Hub',
+      payload: { targetMode: 'hub', autoEnter: true }
     });
   }
 

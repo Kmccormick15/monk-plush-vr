@@ -9,10 +9,8 @@ import {
   VRHandState
 } from '../types';
 import {
-  createMonkPlushAvatar,
   createVRPlushArm,
   getSkinDef,
-  MonkPlushAvatar,
   VRPlushArmRig
 } from '../assets/ProceduralAssets';
 import { SoundEngine } from '../audio/SoundEngine';
@@ -25,7 +23,7 @@ const BODY_CENTER_OFFSET = 0.85;
 const DESKTOP_EYE_HEIGHT = 1.48;
 const PALM_RADIUS = 0.165; // Generous Gorilla-Tag palm slap radius for effortless Quest 3 climbing!
 const MAX_LAUNCH_SPEED = 18.0;
-const SNAP_TURN_ANGLE = THREE.MathUtils.degToRad(30);
+const SNAP_TURN_ANGLE = THREE.MathUtils.degToRad(35);
 
 function createEmptyVRHand(): VRHandState {
   return {
@@ -52,6 +50,13 @@ function isSolidCollider(box: ColliderBox): boolean {
   return box.tag !== 'safezone' && box.tag !== 'portal';
 }
 
+interface XRControllerEventState {
+  selectHeld: boolean;
+  selectJustPressed: boolean;
+  squeezeHeld: boolean;
+  squeezeJustPressed: boolean;
+}
+
 export class LocomotionVR {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
@@ -60,7 +65,6 @@ export class LocomotionVR {
 
   private readonly playerRig = new THREE.Group();
   private readonly desktopPitchPivot = new THREE.Group();
-  private readonly torsoAvatar: MonkPlushAvatar;
   private readonly leftArmRig: VRPlushArmRig;
   private readonly rightArmRig: VRPlushArmRig;
 
@@ -70,9 +74,10 @@ export class LocomotionVR {
   private readonly vrLaserDotMat: THREE.MeshBasicMaterial;
   private laserSightOverride: boolean | null = null;
 
-  // WebXR controller groups
+  // WebXR controller groups & event-backed states (100% reliable on Meta Quest 3 Touch Plus!)
   private readonly controller0: THREE.XRTargetRaySpace;
   private readonly controller1: THREE.XRTargetRaySpace;
+  private readonly ctrlEventState = new Map<THREE.XRTargetRaySpace, XRControllerEventState>();
   private leftXRSource: XRInputSource | null = null;
   private rightXRSource: XRInputSource | null = null;
   private leftControllerGroup: THREE.XRTargetRaySpace | null = null;
@@ -172,6 +177,7 @@ export class LocomotionVR {
     grenadeJustPressed: false,
     smokeJustPressed: false,
     interactJustPressed: false,
+    interactHeld: false,
     exitVehicleJustPressed: false,
     weaponSlotJustPressed: null,
     throttle: 0,
@@ -197,25 +203,18 @@ export class LocomotionVR {
     this.renderer.xr.enabled = true;
     this.renderer.xr.setReferenceSpaceType('local-floor');
 
-    // Player rig hierarchy
+    // Player rig hierarchy — ZERO torso/head/collar meshes near the HMD so 360° VR look-behind is 100% unobstructed!
     this.playerRig.name = 'PlayerRig';
     this.desktopPitchPivot.position.set(0, DESKTOP_EYE_HEIGHT, 0);
     this.desktopPitchPivot.add(this.camera);
     this.playerRig.add(this.desktopPitchPivot);
 
-    // Legless Monk Plush torso visible when looking down in VR (no head so no camera clip!)
-    this.torsoAvatar = createMonkPlushAvatar('classic', false, { scale: 0.92 });
-    this.torsoAvatar.leftArm.visible = false;
-    this.torsoAvatar.rightArm.visible = false;
-    this.torsoAvatar.position.set(0, 0.28, 0.08);
-    this.playerRig.add(this.torsoAvatar);
-
-    // Dynamic cartoonish Monk Plush arms
+    // Dynamic cartoonish Monk Plush arms (in VR: sleek forearm + paw anchored strictly to tracked controllers!)
     this.leftArmRig = createVRPlushArm('classic', 'left');
     this.rightArmRig = createVRPlushArm('classic', 'right');
     this.playerRig.add(this.leftArmRig.root, this.rightArmRig.root);
 
-    // Build crisp VR Laser Sight Beam on the right weapon hand
+    // Build crisp VR Laser Sight Beam on the right weapon hand (aligned strictly with controller -Z aim ray!)
     const laserLen = 28;
     this.vrLaserBeamMat = new THREE.MeshBasicMaterial({
       color: 0x00ffaa,
@@ -227,7 +226,7 @@ export class LocomotionVR {
     const laserGeo = new THREE.CylinderGeometry(0.0055, 0.008, laserLen, 6);
     laserGeo.rotateX(Math.PI / 2);
     const laserBeam = new THREE.Mesh(laserGeo, this.vrLaserBeamMat);
-    laserBeam.position.set(0, 0.03, -laserLen * 0.5 - 0.16);
+    laserBeam.position.set(0, 0.02, -laserLen * 0.5 - 0.14);
     this.vrLaserGroup.add(laserBeam);
 
     this.vrLaserDotMat = new THREE.MeshBasicMaterial({
@@ -237,8 +236,11 @@ export class LocomotionVR {
       blending: THREE.AdditiveBlending,
       depthWrite: false
     });
-    const laserOriginGlow = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 6), this.vrLaserDotMat);
-    laserOriginGlow.position.set(0, 0.03, -0.16);
+    const laserOriginGlow = new THREE.Mesh(
+      new THREE.SphereGeometry(0.018, 8, 6),
+      this.vrLaserDotMat
+    );
+    laserOriginGlow.position.set(0, 0.02, -0.14);
     this.vrLaserGroup.add(laserOriginGlow);
     this.vrLaserGroup.visible = false;
     this.rightArmRig.weaponMount.add(this.vrLaserGroup);
@@ -261,6 +263,7 @@ export class LocomotionVR {
       this.camera.rotation.set(0, 0, 0);
       this.hasPrevLeft = false;
       this.hasPrevRight = false;
+      this.syncActiveXRInputSources();
       this.onVRChangeCallbacks.forEach((cb) => cb(true));
     });
 
@@ -270,6 +273,12 @@ export class LocomotionVR {
       this.rightXRSource = null;
       this.leftControllerGroup = null;
       this.rightControllerGroup = null;
+      this.ctrlEventState.forEach((st) => {
+        st.selectHeld = false;
+        st.selectJustPressed = false;
+        st.squeezeHeld = false;
+        st.squeezeJustPressed = false;
+      });
       this.desktopPitchPivot.position.set(0, DESKTOP_EYE_HEIGHT, 0);
       this.desktopPitchPivot.rotation.set(this.pitch, 0, 0);
       this.camera.position.set(0, 0, 0);
@@ -283,24 +292,25 @@ export class LocomotionVR {
   }
 
   private bindXRControllerEvents(ctrl: THREE.XRTargetRaySpace): void {
+    const state: XRControllerEventState = {
+      selectHeld: false,
+      selectJustPressed: false,
+      squeezeHeld: false,
+      squeezeJustPressed: false
+    };
+    this.ctrlEventState.set(ctrl, state);
+
     ctrl.addEventListener('connected', (event) => {
       const source = event.data as XRInputSource | undefined;
       if (!source) return;
-      if (source.handedness === 'left') {
-        this.leftXRSource = source;
-        this.leftControllerGroup = ctrl;
-        this.hasPrevLeft = false;
-      } else if (source.handedness === 'right') {
-        this.rightXRSource = source;
-        this.rightControllerGroup = ctrl;
-        this.hasPrevRight = false;
-      } else if (!this.rightControllerGroup) {
-        this.rightXRSource = source;
-        this.rightControllerGroup = ctrl;
-      }
+      this.assignControllerHandedness(ctrl, source);
     });
 
     ctrl.addEventListener('disconnected', () => {
+      state.selectHeld = false;
+      state.selectJustPressed = false;
+      state.squeezeHeld = false;
+      state.squeezeJustPressed = false;
       if (this.leftControllerGroup === ctrl) {
         this.leftXRSource = null;
         this.leftControllerGroup = null;
@@ -314,6 +324,58 @@ export class LocomotionVR {
         this.hasPrevRight = false;
       }
     });
+
+    // Native WebXR trigger & grip events — ensures 100% detection on Quest 3 Touch Plus & Hand Tracking!
+    ctrl.addEventListener('selectstart', () => {
+      state.selectHeld = true;
+      state.selectJustPressed = true;
+    });
+    ctrl.addEventListener('selectend', () => {
+      state.selectHeld = false;
+    });
+    ctrl.addEventListener('squeezestart', () => {
+      state.squeezeHeld = true;
+      state.squeezeJustPressed = true;
+    });
+    ctrl.addEventListener('squeezeend', () => {
+      state.squeezeHeld = false;
+    });
+  }
+
+  private assignControllerHandedness(ctrl: THREE.XRTargetRaySpace, source: XRInputSource): void {
+    if (source.handedness === 'left') {
+      this.leftXRSource = source;
+      this.leftControllerGroup = ctrl;
+      this.hasPrevLeft = false;
+    } else if (source.handedness === 'right') {
+      this.rightXRSource = source;
+      this.rightControllerGroup = ctrl;
+      this.hasPrevRight = false;
+    } else if (!this.rightControllerGroup || this.rightControllerGroup === ctrl) {
+      this.rightXRSource = source;
+      this.rightControllerGroup = ctrl;
+      this.hasPrevRight = false;
+    } else {
+      this.leftXRSource = source;
+      this.leftControllerGroup = ctrl;
+      this.hasPrevLeft = false;
+    }
+  }
+
+  /** Fallback sync in case Quest 3 inputSources are already attached when session starts */
+  private syncActiveXRInputSources(): void {
+    const session = this.renderer.xr.getSession();
+    if (!session) return;
+    const sources = Array.from(session.inputSources);
+    for (let i = 0; i < sources.length && i < 2; i++) {
+      const src = sources[i];
+      const ctrl = i === 0 ? this.controller0 : this.controller1;
+      if (src.handedness === 'left' && !this.leftXRSource) {
+        this.assignControllerHandedness(ctrl, src);
+      } else if (src.handedness === 'right' && !this.rightXRSource) {
+        this.assignControllerHandedness(ctrl, src);
+      }
+    }
   }
 
   public async checkVRSupport(): Promise<boolean> {
@@ -455,7 +517,6 @@ export class LocomotionVR {
 
   public setSkin(skinId: string): void {
     const skin = getSkinDef(skinId);
-    this.torsoAvatar.applySkin(skin);
     this.leftArmRig.applySkin(skin);
     this.rightArmRig.applySkin(skin);
   }
@@ -502,12 +563,12 @@ export class LocomotionVR {
     let headRoll = 0;
 
     if (this.isVR) {
-      this._headEuler.setFromQuaternion(this.camera.quaternion, 'YXZ');
+      const xrCam = this.renderer.xr.getCamera();
+      this._headEuler.setFromQuaternion(xrCam.quaternion, 'YXZ');
       headYaw = this._headEuler.y;
       headPitch = this._headEuler.x;
       headRoll = this._headEuler.z;
     } else {
-      // Subtle playful head yaw wiggle when turning on desktop
       headYaw = Math.sin(this.animTime * 1.1) * 0.14;
       headPitch = this.pitch;
       headRoll = Math.sin(this.animTime * 0.8) * 0.06;
@@ -672,19 +733,39 @@ export class LocomotionVR {
     this.throwAnimTimer = 0.3;
   }
 
-  /** World-space aim ray (from right VR hand weapon mount in VR, or camera center on Desktop) */
+  /**
+   * World-space aim ray:
+   * - In VR: comes directly from the active weapon controller's exact world position & forward (-Z),
+   *   matching the VR laser sight 100%!
+   * - On Desktop: camera center ray.
+   */
   public getAimRay(): AimRay {
     const origin = new THREE.Vector3();
     const direction = new THREE.Vector3(0, 0, -1);
 
-    if (this.isVR && this.rightControllerGroup) {
-      this.rightArmRig.weaponMount.getWorldPosition(origin);
-      this.rightControllerGroup.getWorldQuaternion(this._q1);
-      direction.set(0, 0, -1).applyQuaternion(this._q1).normalize();
-    } else {
-      this.camera.getWorldPosition(origin);
-      this.camera.getWorldDirection(direction);
+    if (this.isVR) {
+      const aimCtrl = this.rightControllerGroup ?? this.leftControllerGroup;
+      if (aimCtrl) {
+        this.playerRig.updateMatrixWorld(true);
+        if (this.rightControllerGroup) {
+          this.rightArmRig.weaponMount.getWorldPosition(origin);
+        } else {
+          aimCtrl.getWorldPosition(origin);
+        }
+        aimCtrl.getWorldQuaternion(this._q1);
+        direction.set(0, 0, -1).applyQuaternion(this._q1).normalize();
+        // Advance origin slightly past muzzle so shots start cleanly in front of hand
+        origin.addScaledVector(direction, 0.14);
+        return { origin, direction };
+      }
+      const xrCam = this.renderer.xr.getCamera();
+      xrCam.getWorldPosition(origin);
+      xrCam.getWorldDirection(direction);
+      return { origin, direction };
     }
+
+    this.camera.getWorldPosition(origin);
+    this.camera.getWorldDirection(direction);
     return { origin, direction };
   }
 
@@ -738,7 +819,7 @@ export class LocomotionVR {
     return this.playerRig.position.clone();
   }
 
-  /** Main per-frame update: reads VR/Desktop inputs, runs Gorilla-Tag or FPS physics, animates Monk Plush arms & juice */
+  /** Main per-frame update: reads VR/Desktop inputs, runs Gorilla-Tag or FPS physics, animates Monk Plush paws & juice */
   public update(dt: number, colliders: ColliderBox[]): InputState {
     const clampedDt = Math.min(Math.max(dt, 0.001), 0.05);
     this.animTime += clampedDt;
@@ -748,6 +829,10 @@ export class LocomotionVR {
     this.dashCooldown = Math.max(0, this.dashCooldown - clampedDt);
     this.recoilAmount = Math.max(0, this.recoilAmount - clampedDt * 0.9);
     this.throwAnimTimer = Math.max(0, this.throwAnimTimer - clampedDt);
+
+    if (this.isVR && (!this.leftXRSource || !this.rightXRSource)) {
+      this.syncActiveXRInputSources();
+    }
 
     this.pollInputs(clampedDt);
 
@@ -770,13 +855,12 @@ export class LocomotionVR {
     }
 
     this.updateCameraJuice(clampedDt);
-    this.updatePlushArmsAndTorso(clampedDt);
+    this.updatePlushArms(clampedDt);
     return this.inputState;
   }
 
   /** Updates damped Desktop screen shake & smooth dynamic FOV kick (never mutates WebXR stereo projection!) */
   private updateCameraJuice(dt: number): void {
-    // VR Laser Sight visibility
     const showLaser =
       this.laserSightOverride !== null
         ? this.laserSightOverride
@@ -785,7 +869,6 @@ export class LocomotionVR {
 
     if (this.isVR) return;
 
-    // 1. Screen shake
     if (this.shakeTimer > 0) {
       this.shakeTimer = Math.max(0, this.shakeTimer - dt);
       const decay = this.shakeTimer / this.shakeDuration;
@@ -802,7 +885,6 @@ export class LocomotionVR {
       this.shakeIntensity = 0;
     }
 
-    // 2. Dynamic FOV boost & one-shot FOV kick
     let kickNow = 0;
     if (this.fovKickTimer > 0) {
       this.fovKickTimer = Math.max(0, this.fovKickTimer - dt);
@@ -840,13 +922,20 @@ export class LocomotionVR {
       inp.moveZ = -inp.leftHand.thumbstickY;
       inp.jump = inp.leftHand.buttonA;
       inp.jumpJustPressed = inp.leftHand.buttonAJustPressed;
-      // Left trigger in VR doubles as afterburner boost inside plane!
-      inp.dash = inp.leftHand.triggerPressed;
+      // Left trigger doubles as afterburner boost inside plane!
+      inp.dash = this.vehicleMode === 'plane' ? inp.leftHand.triggerPressed : false;
 
-      inp.fireHeld = inp.rightHand.triggerPressed;
-      inp.fireJustPressed = inp.rightHand.triggerJustPressed;
+      // Allow EITHER controller trigger to fire so Nolan is NEVER stuck unable to shoot!
+      inp.fireHeld = inp.rightHand.triggerPressed || (this.vehicleMode !== 'plane' && inp.leftHand.triggerPressed);
+      inp.fireJustPressed =
+        inp.rightHand.triggerJustPressed ||
+        (this.vehicleMode !== 'plane' && inp.leftHand.triggerJustPressed);
+
       inp.grenadeJustPressed = inp.rightHand.buttonAJustPressed || inp.leftHand.buttonAJustPressed;
       inp.smokeJustPressed = inp.rightHand.buttonBJustPressed || inp.leftHand.buttonBJustPressed;
+
+      // Allow EITHER controller Grip / Squeeze to interact or board/exit vehicles!
+      inp.interactHeld = inp.rightHand.gripPressed || inp.leftHand.gripPressed;
       inp.interactJustPressed = inp.rightHand.gripJustPressed || inp.leftHand.gripJustPressed;
       inp.exitVehicleJustPressed = inp.leftHand.gripJustPressed || inp.rightHand.gripJustPressed;
       inp.weaponSlotJustPressed = null;
@@ -872,6 +961,7 @@ export class LocomotionVR {
       inp.fireJustPressed = this.pendingMouseFire;
       inp.grenadeJustPressed = this.pendingGrenade;
       inp.smokeJustPressed = this.pendingSmoke;
+      inp.interactHeld = this.keys.has('KeyE');
       inp.interactJustPressed = this.pendingInteract;
       inp.exitVehicleJustPressed = this.pendingInteract;
       inp.weaponSlotJustPressed = this.pendingWeaponSlot;
@@ -933,45 +1023,96 @@ export class LocomotionVR {
       out.velocity.copy(out.position).sub(prevPos).divideScalar(dt);
     }
 
+    const evState = this.ctrlEventState.get(ctrl);
     const gp = source.gamepad;
+
+    let trigVal = evState?.selectHeld ? 1 : 0;
+    let trigDown = Boolean(evState?.selectHeld);
+    let gripVal = evState?.squeezeHeld ? 1 : 0;
+    let gripDown = Boolean(evState?.squeezeHeld);
+    let btnA = false;
+    let btnB = false;
+    let stickX = 0;
+    let stickY = 0;
+
     if (gp) {
-      const b0 = gp.buttons[0]; // Trigger
-      const b1 = gp.buttons[1]; // Squeeze/Grip
-      const b4 = gp.buttons[4]; // A / X
-      const b5 = gp.buttons[5]; // B / Y
+      const b0 = gp.buttons.length > 0 ? gp.buttons[0] : undefined; // Trigger
+      const b1 = gp.buttons.length > 1 ? gp.buttons[1] : undefined; // Squeeze / Grip
+      const b4 = gp.buttons.length > 4 ? gp.buttons[4] : undefined; // A (right) / X (left)
+      const b5 = gp.buttons.length > 5 ? gp.buttons[5] : undefined; // B (right) / Y (left)
 
-      out.trigger = b0 ? b0.value : 0;
-      out.triggerPressed = b0 ? b0.pressed || b0.value > 0.55 : false;
-      out.triggerJustPressed = out.triggerPressed && !prevTrig;
+      if (b0) {
+        trigVal = Math.max(trigVal, b0.value ?? 0);
+        if (b0.pressed || b0.value > 0.35) trigDown = true;
+      }
+      if (b1) {
+        gripVal = Math.max(gripVal, b1.value ?? 0);
+        if (b1.pressed || b1.value > 0.35) gripDown = true;
+      }
+      if (b4) btnA = Boolean(b4.pressed || b4.value > 0.5);
+      if (b5) btnB = Boolean(b5.pressed || b5.value > 0.5);
 
-      out.grip = b1 ? b1.value : 0;
-      out.gripPressed = b1 ? b1.pressed || b1.value > 0.55 : false;
-      out.gripJustPressed = out.gripPressed && !prevGrip;
+      // Meta Quest 3 Touch Plus (`xr-standard`) puts thumbstick on axes[2], axes[3];
+      // also check axes[0], axes[1] as fallback for non-standard controllers!
+      const ax2 = gp.axes.length >= 4 ? gp.axes[2] : 0;
+      const ay2 = gp.axes.length >= 4 ? gp.axes[3] : 0;
+      const ax0 = gp.axes.length >= 2 ? gp.axes[0] : 0;
+      const ay0 = gp.axes.length >= 2 ? gp.axes[1] : 0;
 
-      out.buttonA = Boolean(b4?.pressed);
-      out.buttonAJustPressed = out.buttonA && !prevA;
+      const use23 = Math.hypot(ax2, ay2) >= Math.hypot(ax0, ay0);
+      const rawX = use23 ? ax2 : ax0;
+      const rawY = use23 ? ay2 : ay0;
 
-      out.buttonB = Boolean(b5?.pressed);
-      out.buttonBJustPressed = out.buttonB && !prevB;
+      stickX = Math.abs(rawX) > 0.15 ? rawX : 0;
+      stickY = Math.abs(rawY) > 0.15 ? rawY : 0;
+    }
 
-      const ax = gp.axes.length >= 4 ? gp.axes[2] : gp.axes[0] ?? 0;
-      const ay = gp.axes.length >= 4 ? gp.axes[3] : gp.axes[1] ?? 0;
-      out.thumbstickX = Math.abs(ax) > 0.14 ? ax : 0;
-      out.thumbstickY = Math.abs(ay) > 0.14 ? ay : 0;
+    out.trigger = trigVal;
+    out.triggerPressed = trigDown;
+    out.triggerJustPressed = (trigDown && !prevTrig) || Boolean(evState?.selectJustPressed);
+
+    out.grip = gripVal;
+    out.gripPressed = gripDown;
+    out.gripJustPressed = (gripDown && !prevGrip) || Boolean(evState?.squeezeJustPressed);
+
+    out.buttonA = btnA;
+    out.buttonAJustPressed = btnA && !prevA;
+
+    out.buttonB = btnB;
+    out.buttonBJustPressed = btnB && !prevB;
+
+    out.thumbstickX = stickX;
+    out.thumbstickY = stickY;
+
+    if (evState) {
+      evState.selectJustPressed = false;
+      evState.squeezeJustPressed = false;
     }
   }
 
-  /** TRUE GORILLA-TAG PALM LOCOMOTION + comfort stick fallback + 30° snap turn (V2 snappy tuning!) */
+  /** TRUE GORILLA-TAG PALM LOCOMOTION + HMD-relative left stick + 35° right-stick snap turn */
   private updateVRLocomotion(dt: number, colliders: ColliderBox[]): void {
     const inp = this.inputState;
+    const xrCam = this.renderer.xr.getCamera();
 
-    // 1. Right thumbstick crisp 30° snap turn
+    // 1. Right thumbstick crisp 35° snap turn (pivoting smoothly around HMD XZ position!)
     const turnX = inp.rightHand.thumbstickX;
-    if (Math.abs(turnX) > 0.65 && this.snapTurnReady) {
+    if (Math.abs(turnX) > 0.55 && this.snapTurnReady) {
+      const headBefore = this._v1;
+      xrCam.getWorldPosition(headBefore);
+
       this.yaw -= Math.sign(turnX) * SNAP_TURN_ANGLE;
       this.playerRig.rotation.y = this.yaw;
-      this.snapTurnReady = false;
       this.playerRig.updateMatrixWorld(true);
+
+      const headAfter = this._v2;
+      xrCam.getWorldPosition(headAfter);
+      // Keep the player standing on the exact same world XZ spot when snap-turning
+      this.playerRig.position.x += headBefore.x - headAfter.x;
+      this.playerRig.position.z += headBefore.z - headAfter.z;
+      this.playerRig.updateMatrixWorld(true);
+
+      this.snapTurnReady = false;
     } else if (Math.abs(turnX) < 0.25) {
       this.snapTurnReady = true;
     }
@@ -1101,15 +1242,15 @@ export class LocomotionVR {
       }
     }
 
-    // 3. Optional left thumbstick gentle comfort walk
+    // 3. Left thumbstick movement ALWAYS relative to HMD's real world look direction!
     if (Math.abs(inp.moveX) > 0.05 || Math.abs(inp.moveZ) > 0.05) {
-      this.camera.getWorldDirection(this._forward);
+      xrCam.getWorldDirection(this._forward);
       this._forward.y = 0;
       if (this._forward.lengthSq() < 0.001) this._forward.set(0, 0, -1);
       this._forward.normalize();
       this._right.crossVectors(this._forward, this._up).normalize();
 
-      const walkSpeed = 6.4;
+      const walkSpeed = 6.6;
       this.playerRig.position.addScaledVector(this._forward, inp.moveZ * walkSpeed * dt);
       this.playerRig.position.addScaledVector(this._right, inp.moveX * walkSpeed * dt);
     }
@@ -1391,104 +1532,132 @@ export class LocomotionVR {
     };
   }
 
-  /** Positions the legless Monk Plush torso and stretches both plush arms naturally to palms */
-  private updatePlushArmsAndTorso(_dt: number): void {
+  /**
+   * Positions the cartoonish Monk Plush hands/arms:
+   * - In VR: renders ONLY clean Gorilla-Tag forearms + stitched paws anchored strictly to the
+   *   tracked controllers (ZERO torso, ZERO collar/sash ring, ZERO floating shoulder spheres
+   *   behind the player when looking 360°!).
+   * - On Desktop: full stylized first-person Monk Plush arms.
+   */
+  private updatePlushArms(_dt: number): void {
     const headLocal = this._v1;
     if (this.isVR) {
       headLocal.copy(this.camera.position);
-    } else {
-      headLocal.copy(this.desktopPitchPivot.position);
+
+      const hasLeft = Boolean(this.leftControllerGroup && this.inputState.leftHand.connected);
+      const hasRight = Boolean(this.rightControllerGroup && this.inputState.rightHand.connected);
+
+      this.leftArmRig.root.visible = hasLeft;
+      this.rightArmRig.root.visible = hasRight;
+
+      if (hasLeft && this.leftControllerGroup) {
+        this.lastLeftArmOffset.copy(this.leftControllerGroup.position).sub(headLocal);
+        this.poseVRForearmOnly(
+          this.leftArmRig,
+          this.leftControllerGroup.position,
+          this.leftControllerGroup.quaternion
+        );
+      }
+
+      if (hasRight && this.rightControllerGroup) {
+        this.lastRightArmOffset.copy(this.rightControllerGroup.position).sub(headLocal);
+        this.poseVRForearmOnly(
+          this.rightArmRig,
+          this.rightControllerGroup.position,
+          this.rightControllerGroup.quaternion
+        );
+      }
+      return;
     }
 
-    this.torsoAvatar.position.set(
-      headLocal.x,
-      Math.max(0.05, headLocal.y - 0.68),
-      headLocal.z + 0.08
-    );
-    this.torsoAvatar.visible = this.isVR;
+    // Desktop first-person cartoon Monk Plush arms
+    headLocal.copy(this.desktopPitchPivot.position);
+    this.leftArmRig.root.visible = true;
+    this.rightArmRig.root.visible = true;
+    this.leftArmRig.upperSegment.visible = true;
+    this.leftArmRig.elbowJoint.visible = true;
+    this.rightArmRig.upperSegment.visible = true;
+    this.rightArmRig.elbowJoint.visible = true;
 
     const leftShoulder = new THREE.Vector3(headLocal.x - 0.28, headLocal.y - 0.24, headLocal.z + 0.04);
     const rightShoulder = new THREE.Vector3(headLocal.x + 0.28, headLocal.y - 0.24, headLocal.z + 0.04);
 
-    if (this.isVR) {
-      const leftPos = this.leftControllerGroup
-        ? this.leftControllerGroup.position.clone()
-        : new THREE.Vector3(headLocal.x - 0.34, headLocal.y - 0.35, headLocal.z - 0.35);
-      const rightPos = this.rightControllerGroup
-        ? this.rightControllerGroup.position.clone()
-        : new THREE.Vector3(headLocal.x + 0.34, headLocal.y - 0.35, headLocal.z - 0.35);
+    const speed = Math.hypot(this.velocity.x, this.velocity.z);
+    const bob = Math.sin(this.animTime * 9.5) * Math.min(0.06, speed * 0.008);
+    const swing = Math.cos(this.animTime * 9.5) * Math.min(0.07, speed * 0.01);
+    const idleWave = Math.sin(this.animTime * 2.2) * 0.035;
+    const slapBoost = this.dashTimer > 0 ? Math.sin((this.dashTimer / 0.28) * Math.PI) : 0;
+    const throwLift = this.throwAnimTimer > 0 ? Math.sin((this.throwAnimTimer / 0.3) * Math.PI) : 0;
 
-      const leftQuat = this.leftControllerGroup
-        ? this.leftControllerGroup.quaternion
-        : new THREE.Quaternion();
-      const rightQuat = this.rightControllerGroup
-        ? this.rightControllerGroup.quaternion
-        : new THREE.Quaternion();
+    const pitchQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(this.pitch, 0, 0, 'YXZ'));
 
-      this.lastLeftArmOffset.copy(leftPos).sub(headLocal);
-      this.lastRightArmOffset.copy(rightPos).sub(headLocal);
+    let leftOffset: THREE.Vector3;
+    let rightOffset: THREE.Vector3;
 
-      this.poseArmSegment(this.leftArmRig, leftShoulder, leftPos, leftQuat, -1);
-      this.poseArmSegment(this.rightArmRig, rightShoulder, rightPos, rightQuat, 1);
+    if (this.vehicleMode === 'plane') {
+      leftOffset = new THREE.Vector3(-0.28, -0.26, -0.48);
+      rightOffset = new THREE.Vector3(0.28, -0.26, -0.48);
+    } else if (this.vehicleMode === 'turret') {
+      leftOffset = new THREE.Vector3(-0.24, -0.24, -0.52);
+      rightOffset = new THREE.Vector3(0.24, -0.24, -0.52 + this.recoilAmount * 0.4);
     } else {
-      const speed = Math.hypot(this.velocity.x, this.velocity.z);
-      const bob = Math.sin(this.animTime * 9.5) * Math.min(0.06, speed * 0.008);
-      const swing = Math.cos(this.animTime * 9.5) * Math.min(0.07, speed * 0.01);
-      const idleWave = Math.sin(this.animTime * 2.2) * 0.035;
-      const slapBoost = this.dashTimer > 0 ? Math.sin((this.dashTimer / 0.28) * Math.PI) : 0;
-      const throwLift = this.throwAnimTimer > 0 ? Math.sin((this.throwAnimTimer / 0.3) * Math.PI) : 0;
+      leftOffset = new THREE.Vector3(
+        -0.34,
+        -0.27 + bob + idleWave - slapBoost * 0.14 + throwLift * 0.18,
+        -0.46 + swing - slapBoost * 0.24 - throwLift * 0.22
+      );
+      rightOffset = new THREE.Vector3(
+        0.32,
+        -0.25 - bob - idleWave * 0.6 - slapBoost * 0.12 + this.recoilAmount * 0.35,
+        -0.5 - swing - slapBoost * 0.2 + this.recoilAmount
+      );
+    }
 
-      const pitchQuat = new THREE.Quaternion().setFromEuler(
-        new THREE.Euler(this.pitch, 0, 0, 'YXZ')
+    this.lastLeftArmOffset.copy(leftOffset);
+    this.lastRightArmOffset.copy(rightOffset);
+
+    const leftHandLocal = headLocal.clone().add(leftOffset.applyQuaternion(pitchQuat));
+    const rightHandLocal = headLocal.clone().add(rightOffset.applyQuaternion(pitchQuat));
+
+    const leftHandQuat = pitchQuat
+      .clone()
+      .multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.15 - slapBoost * 0.7, 0.2, 0.1)));
+    const rightHandQuat = pitchQuat
+      .clone()
+      .multiply(
+        new THREE.Quaternion().setFromEuler(
+          new THREE.Euler(0.04 + this.recoilAmount * 1.4 - slapBoost * 0.6, -0.06, 0)
+        )
       );
 
-      let leftOffset: THREE.Vector3;
-      let rightOffset: THREE.Vector3;
+    this.poseArmSegment(this.leftArmRig, leftShoulder, leftHandLocal, leftHandQuat, -1);
+    this.poseArmSegment(this.rightArmRig, rightShoulder, rightHandLocal, rightHandQuat, 1);
 
-      if (this.vehicleMode === 'plane') {
-        leftOffset = new THREE.Vector3(-0.28, -0.26, -0.48);
-        rightOffset = new THREE.Vector3(0.28, -0.26, -0.48);
-      } else if (this.vehicleMode === 'turret') {
-        leftOffset = new THREE.Vector3(-0.24, -0.24, -0.52);
-        rightOffset = new THREE.Vector3(0.24, -0.24, -0.52 + this.recoilAmount * 0.4);
-      } else {
-        leftOffset = new THREE.Vector3(
-          -0.34,
-          -0.27 + bob + idleWave - slapBoost * 0.14 + throwLift * 0.18,
-          -0.46 + swing - slapBoost * 0.24 - throwLift * 0.22
-        );
-        rightOffset = new THREE.Vector3(
-          0.32,
-          -0.25 - bob - idleWave * 0.6 - slapBoost * 0.12 + this.recoilAmount * 0.35,
-          -0.5 - swing - slapBoost * 0.2 + this.recoilAmount
-        );
-      }
+    this.leftArmRig.handGroup.getWorldPosition(this.leftPalmWorld);
+    this.rightArmRig.handGroup.getWorldPosition(this.rightPalmWorld);
+  }
 
-      this.lastLeftArmOffset.copy(leftOffset);
-      this.lastRightArmOffset.copy(rightOffset);
+  /**
+   * VR-only clean forearm + stitched paw anchored strictly to the controller's wrist space:
+   * hides upper arm & elbow sphere so ZERO stray spheres or tubes ever clip behind the HMD!
+   */
+  private poseVRForearmOnly(
+    arm: VRPlushArmRig,
+    handPos: THREE.Vector3,
+    handQuat: THREE.Quaternion
+  ): void {
+    arm.upperSegment.visible = false;
+    arm.elbowJoint.visible = false;
+    arm.forearmSegment.visible = true;
 
-      const leftHandLocal = headLocal.clone().add(leftOffset.applyQuaternion(pitchQuat));
-      const rightHandLocal = headLocal.clone().add(rightOffset.applyQuaternion(pitchQuat));
+    arm.handGroup.position.copy(handPos);
+    arm.handGroup.quaternion.copy(handQuat);
 
-      const leftHandQuat = pitchQuat
-        .clone()
-        .multiply(
-          new THREE.Quaternion().setFromEuler(new THREE.Euler(0.15 - slapBoost * 0.7, 0.2, 0.1))
-        );
-      const rightHandQuat = pitchQuat
-        .clone()
-        .multiply(
-          new THREE.Quaternion().setFromEuler(
-            new THREE.Euler(0.04 + this.recoilAmount * 1.4 - slapBoost * 0.6, -0.06, 0)
-          )
-        );
-
-      this.poseArmSegment(this.leftArmRig, leftShoulder, leftHandLocal, leftHandQuat, -1);
-      this.poseArmSegment(this.rightArmRig, rightShoulder, rightHandLocal, rightHandQuat, 1);
-
-      this.leftArmRig.handGroup.getWorldPosition(this.leftPalmWorld);
-      this.rightArmRig.handGroup.getWorldPosition(this.rightPalmWorld);
-    }
+    // Sleek 32cm plush forearm extending straight back along the controller's local +Z axis
+    const backDir = this._v2.set(0, -0.02, 1).applyQuaternion(handQuat).normalize();
+    const forearmEnd = this._v3.copy(handPos).addScaledVector(backDir, 0.32);
+    const wristStart = this._v4.copy(handPos).addScaledVector(backDir, 0.05);
+    this.alignCylinderBetween(arm.forearmSegment, forearmEnd, wristStart);
   }
 
   private poseArmSegment(

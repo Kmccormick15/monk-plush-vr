@@ -114,6 +114,8 @@ export class AdventureZones {
 
   private summitPortalVortex?: THREE.Group;
   private summitPortalChains?: THREE.Group;
+  private summitPortalBolts: THREE.Mesh[] = [];
+  private checkpointMiniAnvilRings: THREE.Mesh[] = [];
   private zombieHubVortex?: THREE.Group;
   private bounceMushrooms: { cap: THREE.Mesh; baseY: number; phase: number }[] = [];
 
@@ -427,6 +429,136 @@ export class AdventureZones {
     );
   }
 
+  /**
+   * Builds a compact glowing Mini Upgrade Station Pedestal + Free Ammo & Health Supply Pad
+   * beside checkpoints and the Summit Altar so Nolan can upgrade guns & refill shells along the climb!
+   */
+  private addMiniUpgradeAndSupplyStation(
+    idSuffix: string,
+    centerX: number,
+    y: number,
+    z: number
+  ): void {
+    // 1. LEFT: Mini Upgrade Station Pedestal
+    const ux = centerX - 5.4;
+    const uz = z + 1.2;
+    const upgGroup = new THREE.Group();
+    upgGroup.position.set(ux, y, uz);
+    this.adventureGroup.add(upgGroup);
+
+    const ped = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.15, 1.4, 0.7, 8),
+      this.rockMat
+    );
+    ped.position.y = 0.35;
+    upgGroup.add(ped);
+
+    const anvil = new THREE.Mesh(
+      new THREE.BoxGeometry(1.3, 0.45, 0.75),
+      new THREE.MeshLambertMaterial({
+        color: 0xe040fb,
+        emissive: 0x7b1fa2,
+        emissiveIntensity: 0.6
+      })
+    );
+    anvil.position.y = 0.95;
+    upgGroup.add(anvil);
+
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(1.1, 0.08, 6, 18),
+      new THREE.MeshBasicMaterial({ color: 0xffd54f })
+    );
+    ring.position.y = 1.45;
+    ring.rotation.x = Math.PI * 0.4;
+    upgGroup.add(ring);
+    this.checkpointMiniAnvilRings.push(ring);
+
+    const upgSign = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 0.95, 0.14),
+      new THREE.MeshBasicMaterial({
+        map: makeSignTexture('UPGRADE GUN!', 'SLAP / PRESS E', {
+          bg: '#311b92',
+          border: '#ffd54f',
+          titleColor: '#ffd54f',
+          subtitleColor: '#80f0ff'
+        })
+      })
+    );
+    upgSign.position.set(0, 2.55, -0.35);
+    upgGroup.add(upgSign);
+
+    this.adventureInteractables.push({
+      id: `cp_upgrade_${idSuffix}`,
+      kind: 'upgrade',
+      position: new THREE.Vector3(ux, y + 1.1, uz),
+      radius: 3.6,
+      label: 'Upgrade Weapon Here! (Slap / Press E)'
+    });
+
+    // 2. RIGHT: Free Ammo & Health Supply Pad
+    const sx = centerX + 5.4;
+    const sz = z + 1.2;
+    const supGroup = new THREE.Group();
+    supGroup.position.set(sx, y, sz);
+    this.adventureGroup.add(supGroup);
+
+    const pad = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.25, 1.45, 0.32, 10),
+      new THREE.MeshLambertMaterial({
+        color: 0x00e676,
+        emissive: 0x00695c,
+        emissiveIntensity: 0.45
+      })
+    );
+    pad.position.y = 0.16;
+    supGroup.add(pad);
+
+    const crate = new THREE.Mesh(
+      new THREE.BoxGeometry(1.15, 0.78, 0.9),
+      this.goldMat
+    );
+    crate.position.y = 0.72;
+    supGroup.add(crate);
+
+    // Bright green med-cross hologram floating above crate
+    const crossH = new THREE.Mesh(
+      new THREE.BoxGeometry(0.68, 0.2, 0.2),
+      new THREE.MeshBasicMaterial({ color: 0x00ff88 })
+    );
+    const crossV = new THREE.Mesh(
+      new THREE.BoxGeometry(0.2, 0.68, 0.2),
+      new THREE.MeshBasicMaterial({ color: 0x00ff88 })
+    );
+    const crossGroup = new THREE.Group();
+    crossGroup.position.y = 1.6;
+    crossGroup.add(crossH, crossV);
+    supGroup.add(crossGroup);
+    this.checkpointMiniAnvilRings.push(crossH);
+
+    const supSign = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 0.95, 0.14),
+      new THREE.MeshBasicMaterial({
+        map: makeSignTexture('AMMO & HEAL!', '+40 SHELLS • FULL HP', {
+          bg: '#004d40',
+          border: '#00ff88',
+          titleColor: '#b9f6ca',
+          subtitleColor: '#ffd54f'
+        })
+      })
+    );
+    supSign.position.set(0, 2.55, -0.35);
+    supGroup.add(supSign);
+
+    this.adventureInteractables.push({
+      id: `cp_supply_${idSuffix}`,
+      kind: 'loot',
+      position: new THREE.Vector3(sx, y + 1.0, sz),
+      radius: 3.6,
+      label: 'Refill Ammo (+40 Shells) & Full HP!',
+      payload: { refillAmmo: 40, healHp: 100, isSupplyPad: true, autoEnter: true }
+    });
+  }
+
   private addCheckpointBeacon(
     level: 33 | 50 | 90,
     x: number,
@@ -440,38 +572,39 @@ export class AdventureZones {
     this.adventureGroup.add(g);
 
     const pad = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.0, 3.4, 0.45, 12),
+      new THREE.CylinderGeometry(3.0, 3.4, 0.42, 12),
       this.goldMat
     );
-    pad.position.y = 0.22;
+    pad.position.y = 0.21;
     g.add(pad);
 
+    // Flush ground ring on pad top (never eye-level!)
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(2.4, 0.16, 8, 24),
+      new THREE.TorusGeometry(2.45, 0.12, 8, 24),
       new THREE.MeshBasicMaterial({ color: 0x00e5ff })
     );
     ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.55;
+    ring.position.y = 0.45;
     g.add(ring);
 
     const orb = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.75, 0),
+      new THREE.OctahedronGeometry(0.68, 0),
       new THREE.MeshBasicMaterial({ color: 0x00e5ff })
     );
-    orb.position.y = 2.6;
+    orb.position.y = 3.2;
     g.add(orb);
 
     const beam = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.42, 0.85, 28, 10, 1, true),
+      new THREE.CylinderGeometry(0.28, 0.52, 26, 10, 1, true),
       new THREE.MeshBasicMaterial({
         color: 0x00e5ff,
         transparent: true,
-        opacity: 0.22,
+        opacity: 0.16,
         side: THREE.DoubleSide,
         depthWrite: false
       })
     );
-    beam.position.y = 14.5;
+    beam.position.y = 13.5;
     g.add(beam);
 
     const sign = new THREE.Mesh(
@@ -485,7 +618,7 @@ export class AdventureZones {
         })
       })
     );
-    sign.position.set(0, 4.6, -2.1);
+    sign.position.set(0, 4.9, -2.1);
     g.add(sign);
 
     this.checkpoints.push({
@@ -497,6 +630,9 @@ export class AdventureZones {
       orb,
       activated: false
     });
+
+    // Place a Mini Upgrade Station + Free Ammo/Heal Supply Pad right beside every Checkpoint!
+    this.addMiniUpgradeAndSupplyStation(`lv${level}`, x, y, z);
   }
 
   private buildZone1PinepeakSlopes(): void {
@@ -737,11 +873,14 @@ export class AdventureZones {
     );
 
     this.adventureZombieSpawns.push(
-      new THREE.Vector3(-4, 0.5, -36),
-      new THREE.Vector3(5, 2.0, -51),
-      new THREE.Vector3(-3, 3.7, -66),
-      new THREE.Vector3(7, 3.7, -69),
-      new THREE.Vector3(-4, 6.5, -83)
+      new THREE.Vector3(-4, 0.5, -34),
+      new THREE.Vector3(4, 0.5, -38),
+      new THREE.Vector3(-5, 2.0, -49),
+      new THREE.Vector3(5, 2.0, -52),
+      new THREE.Vector3(-3, 3.7, -64),
+      new THREE.Vector3(6, 3.7, -68),
+      new THREE.Vector3(-5, 6.5, -81),
+      new THREE.Vector3(5, 6.5, -84)
     );
 
     this.addCheckpointBeacon(
@@ -977,11 +1116,14 @@ export class AdventureZones {
     );
 
     this.adventureZombieSpawns.push(
-      new THREE.Vector3(-4, 7.0, -108),
-      new THREE.Vector3(5, 7.0, -116),
-      new THREE.Vector3(-5, 15.5, -144),
-      new THREE.Vector3(5, 15.5, -145),
-      new THREE.Vector3(0, 24.5, -164)
+      new THREE.Vector3(-5, 7.0, -104),
+      new THREE.Vector3(5, 7.0, -110),
+      new THREE.Vector3(0, 7.0, -117),
+      new THREE.Vector3(-5, 10.7, -126),
+      new THREE.Vector3(5, 13.1, -131),
+      new THREE.Vector3(-5, 15.5, -143),
+      new THREE.Vector3(5, 15.5, -146),
+      new THREE.Vector3(0, 24.5, -163)
     );
   }
 
@@ -1185,83 +1327,120 @@ export class AdventureZones {
       }
     }
 
+    // HUGE ALWAYS-OPEN Summit Boss Portal Gate — Jump/Walk straight in to face the Mega-Zombie Titan!
     const summitGate = new THREE.Group();
     summitGate.position.set(0, 40.0, -258);
     this.adventureGroup.add(summitGate);
 
     const gateArch = new THREE.Mesh(
-      new THREE.TorusGeometry(4.0, 0.72, 8, 22, Math.PI),
+      new THREE.TorusGeometry(5.2, 0.85, 8, 26, Math.PI),
       obsidianMat
     );
-    gateArch.position.y = 4.0;
+    gateArch.position.y = 5.0;
     summitGate.add(gateArch);
+
+    const gateGoldHalo = new THREE.Mesh(
+      new THREE.TorusGeometry(5.85, 0.24, 6, 26, Math.PI),
+      this.goldMat
+    );
+    gateGoldHalo.position.y = 5.0;
+    summitGate.add(gateGoldHalo);
 
     for (const side of [-1, 1]) {
       const col = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.8, 1.0, 4.4, 8),
+        new THREE.CylinderGeometry(0.95, 1.2, 5.4, 8),
         obsidianMat
       );
-      col.position.set(side * 4.0, 2.2, 0);
+      col.position.set(side * 5.2, 2.7, 0);
       summitGate.add(col);
     }
 
     this.summitPortalVortex = new THREE.Group();
-    this.summitPortalVortex.position.set(0, 4.0, 0);
+    this.summitPortalVortex.position.set(0, 4.9, 0);
     const vDisc = new THREE.Mesh(
-      new THREE.CircleGeometry(3.35, 24),
+      new THREE.CircleGeometry(4.45, 28),
       new THREE.MeshBasicMaterial({
         color: 0xaa00ff,
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.84,
         side: THREE.DoubleSide
       })
     );
     const vRing = new THREE.Mesh(
-      new THREE.TorusGeometry(2.4, 0.25, 6, 18),
+      new THREE.TorusGeometry(3.25, 0.32, 6, 22),
       new THREE.MeshBasicMaterial({ color: 0xffd54f })
     );
-    this.summitPortalVortex.add(vDisc, vRing);
-    this.summitPortalVortex.visible = false;
+    const vInner = new THREE.Mesh(
+      new THREE.TorusGeometry(1.75, 0.22, 6, 18),
+      new THREE.MeshBasicMaterial({ color: 0x00e5ff })
+    );
+    this.summitPortalVortex.add(vDisc, vRing, vInner);
+
+    // Crackling golden lightning bolts framing the huge blazing Summit Boss Portal!
+    const boltMat = new THREE.MeshBasicMaterial({ color: 0xffea00 });
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const bolt = new THREE.Mesh(new THREE.ConeGeometry(0.22, 2.5, 4), boltMat);
+      bolt.position.set(Math.cos(a) * 4.2, Math.sin(a) * 4.2, 0.38);
+      bolt.rotation.z = a + Math.PI * 0.5;
+      this.summitPortalVortex.add(bolt);
+      this.summitPortalBolts.push(bolt);
+    }
+    this.summitPortalVortex.visible = true; // ALWAYS OPEN at Summit!
     summitGate.add(this.summitPortalVortex);
 
+    // Keep summitPortalChains hidden (Summit Boss Portal is always unlocked when you climb here!)
     this.summitPortalChains = new THREE.Group();
-    for (const rot of [0.45, -0.45]) {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.35, 0.35), this.goldMat);
-      bar.position.set(0, 3.8, 0.3);
-      bar.rotation.z = rot;
-      this.summitPortalChains.add(bar);
-    }
+    this.summitPortalChains.visible = false;
     summitGate.add(this.summitPortalChains);
 
+    // Glowing floor runway carpet leading straight into the Boss Portal!
+    const runwayGlow = new THREE.Mesh(
+      new THREE.BoxGeometry(5.5, 0.12, 10.5),
+      new THREE.MeshBasicMaterial({ color: 0xe040fb })
+    );
+    runwayGlow.position.set(0, 40.06, -252.5);
+    this.adventureGroup.add(runwayGlow);
+
     const summitSign = new THREE.Mesh(
-      new THREE.BoxGeometry(8.2, 1.85, 0.28),
+      new THREE.BoxGeometry(11.4, 2.5, 0.3),
       new THREE.MeshBasicMaterial({
         map: makeSignTexture(
-          'LEVEL 100 SUMMIT BOSS PORTAL',
-          'ENTER VOID CROWN ARENA — FACE THE CRYSTAL TITAN!',
-          { bg: '#2c0a4a', border: '#ffd54f', titleColor: '#ffd54f', subtitleColor: '#80f0ff' }
+          'JUMP IN → BOSS FIGHT!',
+          'MEGA-ZOMBIE CRYSTAL TITAN • WALK STRAIGHT IN!',
+          {
+            bg: '#38096b',
+            border: '#ffd54f',
+            titleColor: '#ffea00',
+            subtitleColor: '#69f0ff',
+            width: 1280,
+            height: 320
+          }
         )
       })
     );
-    summitSign.position.set(0, 9.2, 0.3);
+    summitSign.position.set(0, 12.2, 0.45);
     summitGate.add(summitSign);
+
+    // Place a final Mini Upgrade Station + Ammo/Heal Pad right on the Summit Altar before the Boss!
+    this.addMiniUpgradeAndSupplyStation('summit', 0, 40.0, -245.5);
 
     this.adventureInteractables.push({
       id: 'portal_summit_boss',
       kind: 'portal',
-      position: new THREE.Vector3(0, 41.8, -256.5),
-      radius: 4.5,
-      label: 'Enter Level 100 Secret Boss Portal!',
-      payload: { targetMode: 'boss', requiresLevel100: true }
+      position: new THREE.Vector3(0, 42.0, -256.5),
+      radius: 5.6,
+      label: 'JUMP IN → BOSS FIGHT! (Mega-Zombie Titan)',
+      payload: { targetMode: 'boss', requiresLevel100: false, autoEnter: true }
     });
 
     this.adventureInteractables.push({
       id: 'portal_summit_to_hub',
       kind: 'portal',
-      position: new THREE.Vector3(8.5, 41.2, -245),
-      radius: 3.0,
-      label: 'Warp Back to Mountain Hub',
-      payload: { targetMode: 'hub' }
+      position: new THREE.Vector3(9.5, 41.2, -245),
+      radius: 3.6,
+      label: 'WALK IN → Warp Back to Mountain Hub',
+      payload: { targetMode: 'hub', autoEnter: true }
     });
 
     const z3Gold: [number, number, number][] = [
@@ -1287,11 +1466,14 @@ export class AdventureZones {
     );
 
     this.adventureZombieSpawns.push(
-      new THREE.Vector3(-4, 26.0, -187),
-      new THREE.Vector3(4, 26.0, -187),
-      new THREE.Vector3(-10, 30.5, -204),
-      new THREE.Vector3(10, 30.5, -204),
-      new THREE.Vector3(0, 34.5, -225)
+      new THREE.Vector3(-4, 26.0, -184),
+      new THREE.Vector3(4, 26.0, -188),
+      new THREE.Vector3(-10, 30.5, -203),
+      new THREE.Vector3(10, 30.5, -203),
+      new THREE.Vector3(0, 30.5, -205),
+      new THREE.Vector3(-4, 34.5, -220),
+      new THREE.Vector3(4, 34.5, -225),
+      new THREE.Vector3(0, 40.5, -248)
     );
   }
 
@@ -1617,9 +1799,9 @@ export class AdventureZones {
       id: 'zombie_return_hub',
       kind: 'portal',
       position: new THREE.Vector3(-5.2, 5.2, 23.8),
-      radius: 3.2,
-      label: 'Return to Mountain Hub',
-      payload: { targetMode: 'hub' }
+      radius: 3.6,
+      label: 'WALK IN → Return to Mountain Hub',
+      payload: { targetMode: 'hub', autoEnter: true }
     });
 
     this.zombieArenaInteractables.push({
@@ -1728,7 +1910,7 @@ export class AdventureZones {
         (playerState.checkpointLevel >= cp.level || playerState.level >= cp.level);
       cp.activated = active;
       cp.orb.rotation.y = time * 1.8;
-      cp.orb.position.y = 2.6 + Math.sin(time * 2.8 + cp.level) * 0.25;
+      cp.orb.position.y = 3.2 + Math.sin(time * 2.8 + cp.level) * 0.25;
       cp.ring.rotation.z = time * 1.1;
 
       const colorHex = active ? 0xffd54f : 0x00e5ff;
@@ -1736,15 +1918,23 @@ export class AdventureZones {
       (cp.ring.material as THREE.MeshBasicMaterial).color.setHex(colorHex);
       const beamMat = cp.beam.material as THREE.MeshBasicMaterial;
       beamMat.color.setHex(colorHex);
-      beamMat.opacity = active ? 0.34 : 0.16;
+      beamMat.opacity = active ? 0.24 : 0.12;
     }
 
-    const bossOpen = Boolean(playerState.bossUnlocked) || playerState.level >= 100;
+    // Animate Checkpoint Mini Upgrade rings & supply pad icons
+    for (let i = 0; i < this.checkpointMiniAnvilRings.length; i++) {
+      this.checkpointMiniAnvilRings[i].rotation.y = time * (1.8 + (i % 2) * 0.6);
+    }
+
+    // Summit Boss Portal is ALWAYS OPEN & BLAZING once you reach the mountain top!
     if (this.summitPortalVortex && this.summitPortalChains) {
-      this.summitPortalVortex.visible = bossOpen;
-      this.summitPortalChains.visible = !bossOpen;
-      if (bossOpen) {
-        this.summitPortalVortex.rotation.z = time * 2.1;
+      this.summitPortalVortex.visible = true;
+      this.summitPortalChains.visible = false;
+      this.summitPortalVortex.rotation.z = time * 2.2;
+      for (let i = 0; i < this.summitPortalBolts.length; i++) {
+        this.summitPortalBolts[i].scale.setScalar(
+          0.75 + Math.sin(time * 16 + i * 1.7) * 0.42
+        );
       }
     }
 

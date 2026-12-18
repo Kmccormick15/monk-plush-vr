@@ -72,6 +72,9 @@ export interface MonkPlushDebugAPI {
   triggerAfterburner: (duration?: number) => void;
   setPlayerPose: (x: number, y: number, z: number, yaw?: number) => void;
   setLevel: (level: number) => void;
+  setShells: (shells: number, ammoInMag?: number) => void;
+  clearPortalGrace: () => void;
+  getZombieCount: () => number;
 }
 
 declare global {
@@ -118,6 +121,11 @@ export class GameApp {
   private forcedPlaneThrottleTimer = 0;
   private suppressNotifyUntil = 0;
   private ballSlapCooldown = 0;
+  private portalGraceTimer = 2.5;
+  private portalLockedNoticeCooldown = 0;
+  private palmInteractCooldown = 0;
+  private supplyPadCooldown = 0;
+  private summitAnnounced = false;
 
   private readonly tmpVec = new THREE.Vector3();
 
@@ -246,6 +254,16 @@ export class GameApp {
           'Monk Brass Gatling equipped with 3 Copies!',
           '#ffd54f',
           3.4
+        );
+      },
+      onAutoFallback: (pistolDef) => {
+        this.syncWeaponMesh();
+        this.suppressNotifyUntil = performance.now() + 250;
+        this.announce(
+          'OUT OF SHELLS — ACORN PISTOL READY!',
+          `Switched to ${pistolDef.name} (Unlimited Ammo!)`,
+          '#7ef9ff',
+          2.6
         );
       },
       onLootPickup: (_kind, label, weaponId) => {
@@ -477,13 +495,17 @@ export class GameApp {
 
     this.world.setOnCheckpointReached((level, pos) => {
       this.sound.playCheckpointBell();
+      this.weapons.refillCheckpointAmmo(this.playerState, 40);
+      this.playerState.hp = this.playerState.maxHp;
       this.vfx.spawnCrystalShatter(pos.clone().add(new THREE.Vector3(0, 2, 0)), 0xffeb3b);
       this.persistSaveData();
       this.announce(
         level === 50 ? 'CHECKPOINT 50 — HALFWAY!' : `CHECKPOINT ${level} REACHED!`,
-        'Progress saved on Crystal Mountain!',
+        level === 90
+          ? '+40 Shells & Full HP! Climb to the Summit Boss Portal!'
+          : '+40 Shells & Full HP! Progress saved on Crystal Mountain!',
         '#ffeb3b',
-        3.4
+        3.2
       );
     });
 
@@ -560,7 +582,8 @@ export class GameApp {
       }
     });
 
-    // Attach initial starter weapon & position camera nicely on Mountain Hub for the Title backdrop
+    // Attach initial starter weapon, generous starter ammo & position camera on Mountain Hub
+    this.weapons.ensureGenerousStarterAmmo(this.playerState);
     this.syncWeaponMesh();
     this.locomotion.setPointerLockEnabled(false);
     const hubSpawn = this.world.getSpawnPoint('hub');
@@ -712,6 +735,7 @@ export class GameApp {
     }
 
     this.mode = newMode;
+    this.portalGraceTimer = 2.5;
     this.weapons.clear();
     this.throwables.clear();
     this.throwables.clearTntBarrels();
@@ -728,15 +752,17 @@ export class GameApp {
       this.scene.fog = new THREE.FogExp2(0x1f0b3a, 0.0042);
       this.enemies.setMode('boss', this.playerState);
       this.throwables.spawnTntBarrels(this.world.getTntSpawnPoints('boss'));
+      // Enter Boss Arena loaded with generous ammo!
+      this.playerState.shells = Math.max(this.playerState.shells + 60, 100);
       const bossSpawn = this.world.getBossSpawnPoint();
       this.boss.startBossFight(bossSpawn, 24);
       const sp = this.world.getSpawnPoint('boss');
       this.locomotion.teleport(sp.position, sp.yaw);
       this.announce(
         'VOID CROWN BOSS ARENA!',
-        'Defeat the Mega-Zombie Crystal Titan! Shatter his 3 glowing Weak Spots!',
+        'Defeat the Mega-Zombie Crystal Titan! (+60 Shells Loaded!)',
         '#ea80fc',
-        3.6
+        3.2
       );
     } else if (newMode === 'skywar') {
       this.scene.fog = new THREE.FogExp2(0x88d4ff, 0.0014);
@@ -924,15 +950,20 @@ export class GameApp {
       const cp = this.playerState.hardcoreNoCheckpoints
         ? 0
         : this.playerState.checkpointLevel;
-      const sp = cp > 0 ? this.world.getCheckpointSpawn(cp) : this.world.getSpawnPoint('hub');
+      const sp =
+        cp > 0
+          ? this.world.getSpawnPoint('adventure', cp)
+          : this.world.getSpawnPoint('hub');
+      this.weapons.refillCheckpointAmmo(this.playerState, 40);
+      this.portalGraceTimer = 2.0;
       this.locomotion.teleport(sp.position, sp.yaw);
       this.announce(
-        cp > 0 ? `RESPAWNED AT CHECKPOINT ${cp}!` : 'RESPAWNED AT MOUNTAIN HUB!',
+        cp > 0 ? `RESPAWNED AT CHECKPOINT LV ${cp}!` : 'RESPAWNED AT MOUNTAIN HUB!',
         this.playerState.hardcoreNoCheckpoints
-          ? 'Ruthless Mode: Back to Start!'
-          : 'Keep climbing!',
+          ? 'Ruthless Mode: Back to Start! (+40 Shells)'
+          : 'Full HP + 40 Shells — Keep climbing!',
         '#ffab40',
-        3.0
+        2.8
       );
     }
   }
@@ -1093,9 +1124,29 @@ export class GameApp {
       case 'skin_mirror':
         this.openShopOverlay('shop');
         break;
-      case 'upgrade':
+      case 'upgrade': {
+        const upgStatus = this.weapons.getUpgradeStatus(this.playerState);
+        // Instant effortless upgrade when slapping/gripping a Checkpoint Mini-Upgrade Pad or in VR when ready!
+        if (
+          upgStatus.canUpgrade &&
+          (target.id.startsWith('cp_upgrade_') || this.locomotion.isVRPresenting())
+        ) {
+          const res = this.weapons.upgradeWeapon(this.playerState, target.position);
+          if (res.ok) {
+            this.syncWeaponMesh();
+            this.vfx.spawnFireworks(target.position.clone().add(new THREE.Vector3(0, 2, 0)), 4);
+            return;
+          }
+        }
         this.openShopOverlay('upgrade');
         break;
+      }
+      case 'loot': {
+        if (target.payload?.isSupplyPad) {
+          this.triggerSupplyPad(target);
+        }
+        break;
+      }
       case 'tutorial_sell': {
         this.sound.playSellChime();
         const bonus = this.playerState.tutorialStep < 2 ? 25 : 10;
@@ -1143,9 +1194,10 @@ export class GameApp {
           return;
         }
         const targetMode = (target.payload?.targetMode as GameMode) ?? 'hub';
-        if (target.payload?.unlockPractice) {
+        if (target.payload?.unlockPractice || target.id === 'portal_summit_boss') {
           this.playerState.bossUnlocked = true;
           this.playerState.level = 100;
+          this.persistSaveData();
           this.sound.playPortalHum();
           this.enterMode('boss');
           return;
@@ -1155,13 +1207,16 @@ export class GameApp {
           this.playerState.level < 100 &&
           !this.playerState.bossUnlocked
         ) {
-          this.sound.playDowngradeWomp();
-          this.announce(
-            'BOSS PORTAL LOCKED!',
-            `Reach Level 100 (Now Lv ${this.playerState.level}) or use the Practice Switch!`,
-            '#ffab40',
-            3.2
-          );
+          if (this.portalLockedNoticeCooldown <= 0) {
+            this.portalLockedNoticeCooldown = 3.0;
+            this.sound.playDowngradeWomp();
+            this.announce(
+              'BOSS PORTAL LOCKED!',
+              `Climb to the Summit (or use the Practice Portal right beside it)!`,
+              '#ffab40',
+              2.6
+            );
+          }
           return;
         }
         this.sound.playPortalHum();
@@ -1171,6 +1226,23 @@ export class GameApp {
       default:
         break;
     }
+  }
+
+  private triggerSupplyPad(target: InteractableTarget): void {
+    const ammo = Number(target.payload?.refillAmmo ?? 40);
+    const heal = Number(target.payload?.healHp ?? 100);
+    this.weapons.refillCheckpointAmmo(this.playerState, ammo);
+    this.playerState.hp = Math.min(this.playerState.maxHp, this.playerState.hp + heal);
+    this.supplyPadCooldown = 4.0;
+    this.sound.playSellChime();
+    this.vfx.spawnCrystalShatter(target.position.clone().add(new THREE.Vector3(0, 1.0, 0)), 0x69f0ae);
+    this.vfx.spawnPopup(
+      target.position.clone().add(new THREE.Vector3(0, 1.5, 0)),
+      `+${ammo} SHELLS & HP!`,
+      '#69f0ae',
+      1.1
+    );
+    this.announce('SUPPLY REFILL!', `+${ammo} Shells & Full Health!`, '#00e676', 2.2);
   }
 
   private onCrystalCollected(value: number, pos: THREE.Vector3): void {
@@ -1281,6 +1353,10 @@ export class GameApp {
 
     if (this.damageInvulnTimer > 0) this.damageInvulnTimer -= dt;
     if (this.ballSlapCooldown > 0) this.ballSlapCooldown -= dt;
+    if (this.portalGraceTimer > 0) this.portalGraceTimer -= dt;
+    if (this.portalLockedNoticeCooldown > 0) this.portalLockedNoticeCooldown -= dt;
+    if (this.palmInteractCooldown > 0) this.palmInteractCooldown -= dt;
+    if (this.supplyPadCooldown > 0) this.supplyPadCooldown -= dt;
     if (this.crystalComboTimer > 0) {
       this.crystalComboTimer -= dt;
       if (this.crystalComboTimer <= 0) this.crystalCombo = 0;
@@ -1397,11 +1473,82 @@ export class GameApp {
       }
     }
 
-    // Nearby Interactable & Interaction handling
+    // Nearby Interactable & Zero-Friction Walk-Into Portals / Supply Pads / Palm-Slap Interaction
     this.nearbyInteractable =
       this.playerState.inPlane || this.playerState.inTurret
         ? null
         : this.findNearestInteractable(playerPos);
+
+    // Summit Auto-Unlock Level 100 announcement when climbing past Checkpoint 3 onto the Summit Altar!
+    if (
+      (this.mode === 'hub' || this.mode === 'adventure') &&
+      !this.summitAnnounced &&
+      playerPos.z < -232
+    ) {
+      this.summitAnnounced = true;
+      if (this.playerState.level < 100) this.playerState.level = 100;
+      this.playerState.bossUnlocked = true;
+      this.persistSaveData();
+      this.sound.playVictoryFanfare();
+      this.announce(
+        'SUMMIT REACHED! JUMP INTO THE BOSS PORTAL!',
+        'Level 100 Unlocked — Walk straight into the purple vortex!',
+        '#ea80fc',
+        3.5
+      );
+    }
+
+    // Void-fall safety respawn (respawns at active Checkpoint with full HP + 40 shells!)
+    if (!this.playerState.inPlane && playerPos.y < -28) {
+      this.handlePlayerKO();
+    }
+
+    // Walk-through Portals, Auto-Supply Pads, & VR Physical Palm-Slap Interactions
+    if (!uiBlockingCombat && !this.playerState.inPlane && !this.playerState.inTurret) {
+      const interactList: InteractableTarget[] =
+        this.mode === 'skywar'
+          ? this.skywar.getInteractables()
+          : this.world.getInteractables();
+
+      for (const item of interactList) {
+        if (item.kind === 'crystal') continue;
+
+        // 1. Walk-through / Jump-through Portals (zero Grip-hunting needed!)
+        if (item.kind === 'portal' && this.portalGraceTimer <= 0) {
+          const portalRadius = Math.max(2.8, item.radius);
+          const inPortal =
+            playerPos.distanceTo(item.position) <= portalRadius ||
+            palms.left.distanceTo(item.position) <= portalRadius ||
+            palms.right.distanceTo(item.position) <= portalRadius;
+          if (inPortal) {
+            this.handleInteract(item);
+            break;
+          }
+        }
+
+        // 2. Auto-Refill Supply Pads (Checkpoints + Boss Arena)
+        if (item.payload?.isSupplyPad && this.supplyPadCooldown <= 0) {
+          const padR = Math.max(2.6, item.radius);
+          if (playerPos.distanceTo(item.position) <= padR) {
+            this.triggerSupplyPad(item);
+            continue;
+          }
+        }
+
+        // 3. VR Physical Palm-Slap to interact with Upgrade Pads, Shop, Planes, Turrets, Bins!
+        if (input.isVR && this.palmInteractCooldown <= 0) {
+          const slapR = Math.max(1.35, item.radius * 0.55);
+          if (
+            palms.left.distanceTo(item.position) <= slapR ||
+            palms.right.distanceTo(item.position) <= slapR
+          ) {
+            this.palmInteractCooldown = 1.25;
+            this.handleInteract(item);
+            break;
+          }
+        }
+      }
+    }
 
     if (!uiBlockingCombat) {
       // Weapon slots 1-5
@@ -1696,7 +1843,17 @@ export class GameApp {
         else if (clamped >= 33) this.playerState.checkpointLevel = 33;
         if (clamped >= 100) this.playerState.bossUnlocked = true;
         this.persistSaveData();
-      }
+      },
+      setShells: (shells: number, ammoInMag?: number) => {
+        this.playerState.shells = Math.max(0, Math.floor(shells));
+        if (ammoInMag !== undefined) {
+          this.playerState.ammoInMag = Math.max(0, Math.floor(ammoInMag));
+        }
+      },
+      clearPortalGrace: () => {
+        this.portalGraceTimer = 0;
+      },
+      getZombieCount: () => this.enemies.getAliveCount()
     };
   }
 }

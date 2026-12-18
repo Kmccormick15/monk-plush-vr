@@ -99,6 +99,9 @@ export class BossAI {
   private jawMesh: THREE.Mesh;
   private crownGroup: THREE.Group;
   private laserGroup: THREE.Group;
+  private hpBarGroup: THREE.Group;
+  private hpBarFill: THREE.Mesh;
+  private hpBarFillMat: THREE.MeshBasicMaterial;
   private bodyMaterials: THREE.MeshLambertMaterial[] = [];
   private bodyBaseColors: number[] = [];
   private fistGlowMats: THREE.MeshBasicMaterial[] = [];
@@ -109,6 +112,7 @@ export class BossAI {
   private actionTimer = 1.6;
   private slamCountRemaining = 0;
   private summonCooldown = 9.0;
+  private supplyRespawnTimer = 15.0;
   private hitFlashTimer = 0;
   private animTime = 0;
   private laserAngle = 0;
@@ -146,6 +150,9 @@ export class BossAI {
     this.jawMesh = rig.jawMesh;
     this.crownGroup = rig.crownGroup;
     this.laserGroup = rig.laserGroup;
+    this.hpBarGroup = rig.hpBarGroup;
+    this.hpBarFill = rig.hpBarFill;
+    this.hpBarFillMat = rig.hpBarFillMat;
     this.bodyMaterials = rig.bodyMaterials;
     this.bodyBaseColors = rig.bodyBaseColors;
     this.fistGlowMats = rig.fistGlowMats;
@@ -163,6 +170,9 @@ export class BossAI {
     jawMesh: THREE.Mesh;
     crownGroup: THREE.Group;
     laserGroup: THREE.Group;
+    hpBarGroup: THREE.Group;
+    hpBarFill: THREE.Mesh;
+    hpBarFillMat: THREE.MeshBasicMaterial;
     bodyMaterials: THREE.MeshLambertMaterial[];
     bodyBaseColors: number[];
     fistGlowMats: THREE.MeshBasicMaterial[];
@@ -438,6 +448,31 @@ export class BossAI {
     }
     bossGroup.add(laserGroup);
 
+    // HUGE CLEAR FLOATING 3D BOSS HEALTH BAR ABOVE THE TITAN'S GOLDEN CROWN!
+    const hpBarGroup = new THREE.Group();
+    hpBarGroup.position.set(0, 11.4, 0.45);
+    const barW = 7.4;
+    const hpBorder = new THREE.Mesh(
+      new THREE.PlaneGeometry(barW + 0.36, 0.78),
+      new THREE.MeshBasicMaterial({ color: 0x160a28, side: THREE.DoubleSide })
+    );
+    const hpBg = new THREE.Mesh(
+      new THREE.PlaneGeometry(barW + 0.12, 0.56),
+      new THREE.MeshBasicMaterial({ color: 0x3b1d5e, side: THREE.DoubleSide })
+    );
+    hpBg.position.z = 0.02;
+    const hpBarFillMat = new THREE.MeshBasicMaterial({
+      color: 0xe040fb,
+      side: THREE.DoubleSide
+    });
+    const hpBarFill = new THREE.Mesh(
+      new THREE.PlaneGeometry(barW, 0.46),
+      hpBarFillMat
+    );
+    hpBarFill.position.z = 0.04;
+    hpBarGroup.add(hpBorder, hpBg, hpBarFill);
+    bossGroup.add(hpBarGroup);
+
     return {
       bossGroup,
       torsoGroup,
@@ -446,11 +481,31 @@ export class BossAI {
       jawMesh,
       crownGroup,
       laserGroup,
+      hpBarGroup,
+      hpBarFill,
+      hpBarFillMat,
       bodyMaterials,
       bodyBaseColors,
       fistGlowMats,
       weakSpots
     };
+  }
+
+  private spawnArenaSupplies(): void {
+    const offsets = [
+      { x: -10, z: 6, kind: 'shells' as const, amt: 35 },
+      { x: 10, z: 6, kind: 'shells' as const, amt: 35 },
+      { x: -7, z: 12, kind: 'grenade' as const, amt: 2 },
+      { x: 7, z: 12, kind: 'medkit' as const, amt: 35 }
+    ];
+    for (const s of offsets) {
+      this.weaponSystem.spawnLootDrop(
+        new THREE.Vector3(this.arenaCenter.x + s.x, this.arenaCenter.y + 0.3, this.arenaCenter.z + s.z),
+        s.kind,
+        undefined,
+        s.amt
+      );
+    }
   }
 
   public startBossFight(arenaCenter: THREE.Vector3, arenaRadius = 24): void {
@@ -460,7 +515,7 @@ export class BossAI {
     this.bossPos.set(
       arenaCenter.x,
       arenaCenter.y,
-      arenaCenter.z - Math.min(10, arenaRadius * 0.42)
+      arenaCenter.z - 10
     );
 
     this.active = true;
@@ -469,8 +524,9 @@ export class BossAI {
     this.maxHp = BOSS_MAX_HP;
     this.phase = 1;
     this.action = 'roar';
-    this.actionTimer = 1.6;
+    this.actionTimer = 1.4;
     this.summonCooldown = 8.0;
+    this.supplyRespawnTimer = 16.0;
     this.spawnedPhase3Gatling = false;
     this.fireworksBurstsLeft = 0;
 
@@ -484,10 +540,18 @@ export class BossAI {
       ws.mat.color.setHex(0x00e5ff);
     }
 
+    this.hpBarFill.scale.x = 1;
+    this.hpBarFill.position.x = 0;
+    this.hpBarFillMat.color.setHex(0xe040fb);
+
     this.bossGroup.position.copy(this.bossPos);
+    this.bossGroup.rotation.set(0, 0, 0); // Immediately face +Z toward the player!
     this.bossGroup.scale.setScalar(1);
     this.bossGroup.visible = true;
     this.laserGroup.visible = false;
+
+    // Immediately drop generous ammo, grenades & health supplies around the Boss Arena!
+    this.spawnArenaSupplies();
 
     this.callbacks.onBossRoar?.(1);
     this.callbacks.onNotify?.(
@@ -555,6 +619,16 @@ export class BossAI {
     }
 
     const ratio = this.hp / this.maxHp;
+    this.hpBarFill.scale.x = Math.max(0.005, ratio);
+    this.hpBarFill.position.x = -(1 - ratio) * 3.7;
+    if (ratio > 0.66) {
+      this.hpBarFillMat.color.setHex(0xe040fb);
+    } else if (ratio > 0.33) {
+      this.hpBarFillMat.color.setHex(0xff9100);
+    } else {
+      this.hpBarFillMat.color.setHex(0xff1744);
+    }
+
     if (this.phase === 1 && ratio <= 0.66 && this.hp > 0) {
       this.enterPhase2();
     } else if (this.phase === 2 && ratio <= 0.33 && this.hp > 0) {
@@ -924,6 +998,28 @@ export class BossAI {
 
     this.torsoGroup.position.y = Math.sin(this.animTime * 2.4) * 0.28;
     this.crownGroup.rotation.y = Math.sin(this.animTime * 1.4) * 0.1;
+    this.hpBarGroup.lookAt(playerPos.x, this.bossPos.y + 11.4, playerPos.z);
+
+    // Periodically spawn fresh shells & health on the Boss Arena floor so Nolan never runs dry!
+    this.supplyRespawnTimer -= clampedDt;
+    if (this.supplyRespawnTimer <= 0) {
+      this.supplyRespawnTimer = 16.0;
+      if (this.weaponSystem.getLootInteractables().length < 3) {
+        const side = Math.random() < 0.5 ? -9 : 9;
+        this.weaponSystem.spawnLootDrop(
+          new THREE.Vector3(this.arenaCenter.x + side, this.arenaCenter.y + 0.3, this.arenaCenter.z + 7),
+          'shells',
+          undefined,
+          35
+        );
+        this.weaponSystem.spawnLootDrop(
+          new THREE.Vector3(this.arenaCenter.x - side, this.arenaCenter.y + 0.3, this.arenaCenter.z + 10),
+          playerState.hp < 75 ? 'medkit' : 'crystals',
+          undefined,
+          35
+        );
+      }
+    }
 
     this.summonCooldown -= clampedDt;
     if (this.summonCooldown <= 0 && this.action === 'idle') {

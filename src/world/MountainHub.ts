@@ -1287,9 +1287,10 @@ export class MountainHub {
   }
 
   private buildSafeZoneDome(): void {
+    // Crisp flush ground-level glowing Safe Zone Ring (ZERO eye-level dome/rings blocking VR vision!)
     const ringGeo = new THREE.RingGeometry(
       this.safeZoneRadius - 0.55,
-      this.safeZoneRadius + 0.1,
+      this.safeZoneRadius + 0.12,
       48
     );
     this.safeZoneRingMesh = new THREE.Mesh(
@@ -1298,70 +1299,57 @@ export class MountainHub {
         color: 0x00e5ff,
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.72
+        opacity: 0.78
       })
     );
     this.safeZoneRingMesh.rotation.x = -Math.PI / 2;
     this.safeZoneRingMesh.position.set(
       this.safeZoneCenter.x,
-      0.1,
+      0.05,
       this.safeZoneCenter.z
     );
     this.group.add(this.safeZoneRingMesh);
 
-    const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(
-        this.safeZoneRadius,
-        24,
-        12,
-        0,
-        Math.PI * 2,
-        0,
-        Math.PI * 0.48
+    // Subtle secondary golden ground trim ring flush with terrain
+    const goldGroundRing = new THREE.Mesh(
+      new THREE.RingGeometry(
+        this.safeZoneRadius + 0.12,
+        this.safeZoneRadius + 0.42,
+        48
       ),
       new THREE.MeshBasicMaterial({
-        color: 0x40f0ff,
-        transparent: true,
-        opacity: 0.06,
+        color: 0xffd54f,
         side: THREE.DoubleSide,
-        depthWrite: false
+        transparent: true,
+        opacity: 0.6
       })
     );
-    dome.position.copy(this.safeZoneCenter);
-    this.group.add(dome);
+    goldGroundRing.rotation.x = -Math.PI / 2;
+    goldGroundRing.position.set(
+      this.safeZoneCenter.x,
+      0.045,
+      this.safeZoneCenter.z
+    );
+    this.group.add(goldGroundRing);
 
-    const ribMat = new THREE.MeshBasicMaterial({
-      color: 0xffd54f,
-      transparent: true,
-      opacity: 0.3
-    });
-    for (let i = 0; i < 4; i++) {
-      const rib = new THREE.Mesh(
-        new THREE.TorusGeometry(this.safeZoneRadius, 0.14, 6, 36, Math.PI),
-        ribMat
-      );
-      rib.position.copy(this.safeZoneCenter);
-      rib.rotation.y = (i / 4) * Math.PI + Math.PI * 0.125;
-      this.group.add(rib);
-    }
-
+    // Low perimeter crystal marker posts around the Safe Zone rim (never blocking eye-level sky!)
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
       if (Math.abs(Math.sin(a) + 1) < 0.15) continue;
       const px = this.safeZoneCenter.x + Math.cos(a) * this.safeZoneRadius;
       const pz = this.safeZoneCenter.z + Math.sin(a) * this.safeZoneRadius;
       const post = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.24, 0.34, 1.8, 6),
+        new THREE.CylinderGeometry(0.22, 0.32, 1.35, 6),
         this.goldMat
       );
-      post.position.set(px, 0.9, pz);
+      post.position.set(px, 0.68, pz);
       this.group.add(post);
 
       const orb = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.32, 0),
+        new THREE.OctahedronGeometry(0.28, 0),
         this.cyanGlowMat
       );
-      orb.position.set(px, 2.05, pz);
+      orb.position.set(px, 1.55, pz);
       this.group.add(orb);
     }
 
@@ -2062,9 +2050,9 @@ export class MountainHub {
       id: 'portal_adventure',
       kind: 'portal',
       position: new THREE.Vector3(0, 1.5, -22.2),
-      radius: 3.6,
-      label: 'Enter Crystal Mountain Adventure (Lv 1–100)',
-      payload: { targetMode: 'adventure' }
+      radius: 4.0,
+      label: 'WALK OUT → Crystal Mountain Adventure (Lv 1–100)',
+      payload: { targetMode: 'adventure', autoEnter: true }
     });
 
     // 2. WEST PORTAL: RED VS BLUE: RUNWAY SKY WAR
@@ -2132,9 +2120,9 @@ export class MountainHub {
       id: 'portal_skywar',
       kind: 'portal',
       position: new THREE.Vector3(-19.0, 1.6, 4.2),
-      radius: 3.6,
-      label: 'Enter Red vs Blue: Runway Sky War!',
-      payload: { targetMode: 'skywar' }
+      radius: 3.8,
+      label: 'WALK IN → Red vs Blue: Runway Sky War!',
+      payload: { targetMode: 'skywar', autoEnter: true }
     });
 
     // 3. EAST PORTAL: CRYSTAL VOLCANO ZOMBIE SURVIVAL ARENA
@@ -2198,9 +2186,9 @@ export class MountainHub {
       id: 'portal_zombies',
       kind: 'portal',
       position: new THREE.Vector3(19.0, 1.6, 4.2),
-      radius: 3.6,
-      label: 'Enter Crystal Volcano Zombie Arena!',
-      payload: { targetMode: 'zombies' }
+      radius: 3.8,
+      label: 'WALK IN → Crystal Volcano Zombie Arena!',
+      payload: { targetMode: 'zombies', autoEnter: true }
     });
 
     // 4. NORTH-WEST PORTAL: LEVEL 100 SECRET BOSS PORTAL + TOGGLE PEDESTALS
@@ -2284,9 +2272,9 @@ export class MountainHub {
       id: 'portal_boss',
       kind: 'portal',
       position: new THREE.Vector3(-13.6, 1.6, -16.4),
-      radius: 3.8,
-      label: 'Level 100 Secret Boss Portal',
-      payload: { targetMode: 'boss', requiresLevel100: true }
+      radius: 4.0,
+      label: 'JUMP IN → Level 100 Secret Boss Portal!',
+      payload: { targetMode: 'boss', requiresLevel100: true, autoEnter: true }
     });
 
     const hardcorePed = new THREE.Group();
@@ -2381,9 +2369,9 @@ export class MountainHub {
       id: 'portal_boss_practice',
       kind: 'portal',
       position: new THREE.Vector3(-19.2, 1.2, -13.2),
-      radius: 2.8,
-      label: 'Practice / Unlock Level 100 Boss!',
-      payload: { targetMode: 'boss', unlockPractice: true }
+      radius: 3.6,
+      label: 'WALK IN → Practice / Unlock Level 100 Boss!',
+      payload: { targetMode: 'boss', unlockPractice: true, autoEnter: true }
     });
   }
 

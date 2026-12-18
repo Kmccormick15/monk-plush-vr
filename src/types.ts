@@ -452,6 +452,7 @@ export interface InputState {
   grenadeJustPressed: boolean;
   smokeJustPressed: boolean;
   interactJustPressed: boolean;
+  interactHeld?: boolean;
   exitVehicleJustPressed: boolean;
   weaponSlotJustPressed: number | null;
   throttle: number;

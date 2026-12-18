@@ -499,20 +499,31 @@ export class WorldBuilder {
       this.hub.update(dt, time, playerState, playerPos);
       this.adventure.update(dt, time, playerState);
 
-      if (playerPos && !playerState.hardcoreNoCheckpoints) {
-        for (const cp of this.adventure.checkpoints) {
-          if (
-            !this.triggeredCheckpoints.has(cp.level) &&
-            playerPos.distanceTo(cp.position) < 5.2
-          ) {
-            this.triggeredCheckpoints.add(cp.level);
-            if (playerState.checkpointLevel < cp.level) {
-              playerState.checkpointLevel = cp.level;
+      if (playerPos) {
+        // Reaching Checkpoint 3 or Summit Altar automatically unlocks Level 100 & Boss Portal!
+        if (playerPos.z < -218) {
+          playerState.bossUnlocked = true;
+        }
+        if (playerPos.z < -238 && playerState.level < 100) {
+          playerState.level = 100;
+          playerState.bossUnlocked = true;
+        }
+
+        if (!playerState.hardcoreNoCheckpoints) {
+          for (const cp of this.adventure.checkpoints) {
+            if (
+              !this.triggeredCheckpoints.has(cp.level) &&
+              playerPos.distanceTo(cp.position) < 5.5
+            ) {
+              this.triggeredCheckpoints.add(cp.level);
+              if (playerState.checkpointLevel < cp.level) {
+                playerState.checkpointLevel = cp.level;
+              }
+              if (playerState.level < cp.level) {
+                playerState.level = cp.level;
+              }
+              this.onCheckpointReached?.(cp.level, cp.position.clone());
             }
-            if (playerState.level < cp.level) {
-              playerState.level = cp.level;
-            }
-            this.onCheckpointReached?.(cp.level, cp.position.clone());
           }
         }
       }

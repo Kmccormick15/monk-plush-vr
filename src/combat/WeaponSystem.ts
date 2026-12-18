@@ -40,6 +40,7 @@ export interface WeaponSystemCallbacks {
   onUpgrade?: (newWeapon: WeaponDef, copies: number) => void;
   onDowngrade?: (fallbackWeapon: WeaponDef) => void;
   onCopyLost?: (remainingCopies: number, weapon: WeaponDef) => void;
+  onAutoFallback?: (fallbackWeapon: WeaponDef) => void;
   onGatlingStolen?: () => void;
   onLootPickup?: (kind: LootKind, label: string, weaponId?: WeaponId) => void;
   onHitConfirm?: (target: DamageTarget, damage: number) => void;
@@ -776,7 +777,7 @@ export class WeaponSystem {
     playerState.upgradedGunCopies = 3;
     playerState.killsWithCurrentCopy = 0;
     playerState.ammoInMag = status.nextWeapon.magSize;
-    playerState.shells += 24;
+    playerState.shells += 40;
 
     const msg = `UPGRADED TO ${status.nextWeapon.name.toUpperCase()}! (3 COPIES — SCORE A KILL!)`;
     this.callbacks.onUpgrade?.(status.nextWeapon, 3);
@@ -816,6 +817,28 @@ export class WeaponSystem {
         '#ffd54f',
         1.35
       );
+    }
+  }
+
+  /**
+   * Generous checkpoint/wave ammo refill so Nolan never runs dry while climbing!
+   */
+  public refillCheckpointAmmo(playerState: PlayerState, amount = 40): void {
+    playerState.shells += amount;
+    const def = WEAPON_DEFS[playerState.activeWeapon];
+    playerState.ammoInMag = def.magSize;
+  }
+
+  /**
+   * Ensures generous starter shells (80+) when starting a fresh session.
+   */
+  public ensureGenerousStarterAmmo(playerState: PlayerState): void {
+    if (playerState.shells < 80) {
+      playerState.shells = 80;
+    }
+    const def = WEAPON_DEFS[playerState.activeWeapon];
+    if ((playerState.ammoInMag ?? 0) <= 0) {
+      playerState.ammoInMag = def.magSize;
     }
   }
 
@@ -868,9 +891,9 @@ export class WeaponSystem {
     const currentAmmo = playerState.ammoInMag ?? def.magSize;
     playerState.ammoInMag = Math.min(
       def.magSize,
-      currentAmmo + Math.ceil(def.magSize * 0.45)
+      currentAmmo + Math.ceil(def.magSize * 0.5)
     );
-    playerState.shells += 4;
+    playerState.shells += 8;
     if (playerState.weaponTier > 1 && playerState.upgradedGunCopies < 3) {
       playerState.upgradedGunCopies = Math.min(3, playerState.upgradedGunCopies + 1);
     }
@@ -963,7 +986,27 @@ export class WeaponSystem {
         }
       }
     } else if (reason === 'ammo') {
-      const reloadCost = Math.min(playerState.shells, Math.ceil(def.magSize * 0.25));
+      if (def.ammoCost > 0 && playerState.shells <= 0) {
+        // NEVER leave Nolan stuck unable to shoot! Immediately switch to unlimited Acorn Pop Pistol!
+        const pistolDef = WEAPON_DEFS.acorn_pistol;
+        playerState.activeWeapon = 'acorn_pistol';
+        playerState.ammoInMag = pistolDef.magSize;
+        this.callbacks.onAutoFallback?.(pistolDef);
+        this.callbacks.onNotify?.(
+          'OUT OF SHELLS! Switched to Acorn Pistol (Unlimited Ammo!)',
+          'info'
+        );
+        if (worldPos) {
+          this.vfx.spawnPopup(
+            worldPos.clone().add(new THREE.Vector3(0, 1.5, 0)),
+            'OUT OF SHELLS -> ACORN PISTOL!',
+            '#ffeb3b',
+            1.0
+          );
+        }
+        return;
+      }
+      const reloadCost = Math.min(playerState.shells, Math.max(1, Math.ceil(def.magSize * 0.25)));
       playerState.shells = Math.max(0, playerState.shells - reloadCost);
       playerState.ammoInMag = def.magSize;
     }
@@ -981,14 +1024,22 @@ export class WeaponSystem {
    * glowing tracer bolts, recoil/slide/pump animation, and red-hot Gatling barrel heat!
    */
   public firePlayerWeapon(aim: AimRay, playerState: PlayerState): boolean {
+    if (!Number.isFinite(this.fireCooldown)) {
+      this.fireCooldown = 0;
+    }
     if (this.fireCooldown > 0) return false;
 
     const def = WEAPON_DEFS[playerState.activeWeapon];
-    if (playerState.ammoInMag === undefined) {
+    if (playerState.ammoInMag === undefined || !Number.isFinite(playerState.ammoInMag)) {
       playerState.ammoInMag = def.magSize;
     }
 
-    if (playerState.ammoInMag <= 0) {
+    // Starter Acorn Pop Pistol NEVER runs out of ammo and auto-reloads seamlessly!
+    if (playerState.activeWeapon === 'acorn_pistol') {
+      if (playerState.ammoInMag <= 0) {
+        playerState.ammoInMag = def.magSize;
+      }
+    } else if (playerState.ammoInMag <= 0) {
       this.consumeUpgradedCopyIfUnproven(playerState, 'ammo', aim.origin);
       const postDef = WEAPON_DEFS[playerState.activeWeapon];
       if ((playerState.ammoInMag ?? 0) <= 0) {
@@ -997,7 +1048,13 @@ export class WeaponSystem {
     }
 
     const activeDef = WEAPON_DEFS[playerState.activeWeapon];
-    this.fireCooldown = 1 / activeDef.fireRate;
+    // Extra snappy starter pistol feel (5.5 shots/s) so Quest 3 trigger pops feel super responsive!
+    const effectiveFireRate =
+      activeDef.id === 'acorn_pistol' ? Math.max(5.5, activeDef.fireRate) : activeDef.fireRate;
+    const effectiveDamage =
+      activeDef.id === 'acorn_pistol' ? Math.max(18, activeDef.damage) : activeDef.damage;
+
+    this.fireCooldown = 1 / effectiveFireRate;
     playerState.ammoInMag = Math.max(0, (playerState.ammoInMag ?? activeDef.magSize) - 1);
 
     // Visual recoil + Gatling barrel spin & red-hot barrel heat!
@@ -1071,7 +1128,7 @@ export class WeaponSystem {
         origin: muzzlePos,
         direction: shotDir,
         speed: activeDef.projectileSpeed,
-        damage: activeDef.damage,
+        damage: effectiveDamage,
         color: activeDef.color,
         owner: 'player',
         weaponId: activeDef.id,
@@ -1083,7 +1140,12 @@ export class WeaponSystem {
 
     this.callbacks.onFire?.(activeDef.id, muzzlePos);
 
-    if (playerState.ammoInMag <= 0) {
+    // If Acorn Pistol emptied its clip, seamlessly auto-refill so player is NEVER blocked!
+    if (playerState.activeWeapon === 'acorn_pistol') {
+      if (playerState.ammoInMag <= 0) {
+        playerState.ammoInMag = activeDef.magSize;
+      }
+    } else if (playerState.ammoInMag <= 0) {
       this.consumeUpgradedCopyIfUnproven(playerState, 'ammo', aim.origin);
     }
 
@@ -1156,7 +1218,7 @@ export class WeaponSystem {
       label = `${def.name} (x3)`;
     } else if (kind === 'shells') {
       ringColor = 0xff9100;
-      label = `+${Math.max(12, amount)} Shells`;
+      label = `+${Math.max(30, amount)} Shells`;
       const box = new THREE.Mesh(
         new THREE.BoxGeometry(0.42, 0.3, 0.3),
         new THREE.MeshLambertMaterial({ color: 0xff6d00 })
@@ -1285,7 +1347,7 @@ export class WeaponSystem {
       this.vfx.spawnCrystalShatter(drop.position, def.color);
       this.vfx.spawnPopup(drop.position, `LOOTED ${def.name}!`, '#ffd54f', 1.15);
     } else if (drop.kind === 'shells') {
-      const qty = Math.max(12, drop.amount);
+      const qty = Math.max(30, drop.amount);
       playerState.shells += qty;
       this.vfx.spawnHitSparks(drop.position, 0xff9100, 10);
       this.vfx.spawnPopup(drop.position, `+${qty} SHELLS!`, '#ffab40', 0.95);
