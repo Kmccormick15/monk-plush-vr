@@ -431,6 +431,7 @@ export interface HudSnapshot {
   planeSpeed?: number;
   planeAltitude?: number;
   buddy?: BuddySnapshot;
+  weaponHolstered?: boolean;
 }
 
 export type VehicleMode = 'none' | 'plane' | 'turret';
@@ -446,8 +447,11 @@ export interface VRHandState {
   grip: number;
   gripPressed: boolean;
   gripJustPressed: boolean;
+  gripJustReleased?: boolean;
   thumbstickX: number;
   thumbstickY: number;
+  thumbstickClick?: boolean;
+  thumbstickClickJustPressed?: boolean;
   buttonA: boolean;
   buttonAJustPressed: boolean;
   buttonB: boolean;
@@ -471,6 +475,8 @@ export interface InputState {
   interactJustPressed: boolean;
   interactHeld?: boolean;
   petPressed?: boolean;
+  weaponHolstered?: boolean;
+  holsterJustToggled?: boolean;
   exitVehicleJustPressed: boolean;
   weaponSlotJustPressed: number | null;
   throttle: number;
@@ -499,5 +505,19 @@ export interface MirrorPose {
   leftArmOffset: THREE.Vector3;
   rightArmOffset: THREE.Vector3;
   time?: number;
+}
+
+export interface HandGrabState {
+  gripping: boolean;
+  justPressed: boolean;
+  justReleased: boolean;
+  worldPos: THREE.Vector3;
+  worldVel: THREE.Vector3;
+  holdingSurface: boolean;
+}
+
+export interface BothHandsGrabState {
+  left: HandGrabState;
+  right: HandGrabState;
 }
 

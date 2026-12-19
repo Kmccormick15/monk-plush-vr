@@ -564,16 +564,25 @@ export class DesktopHud {
     // Top Center Panel (mode-specific)
     this.updateTopCenter(snap);
 
-    // Weapon & 3-copy meter
-    this.weaponNameEl.textContent = snap.weaponName;
-    this.weaponTierEl.textContent = snap.hasGatlingBonus
-      ? '⭐ STOLEN T5'
-      : `TIER ${snap.weaponTier}/5`;
-    this.weaponTierEl.style.background = snap.hasGatlingBonus ? '#d97706' : '#0284c7';
-    this.ammoTextEl.textContent =
-      snap.activeWeapon === 'acorn_pistol'
-        ? '∞'
-        : `${Math.max(0, snap.shells + snap.ammoInMag)} SHELLS`;
+    // Weapon & 3-copy meter (or Hands-Free climbing indicator!)
+    if (snap.weaponHolstered) {
+      this.weaponNameEl.textContent = '🖐️ HANDS FREE';
+      this.weaponTierEl.textContent = '[H] GUN';
+      this.weaponTierEl.style.background = '#00c853';
+      this.ammoTextEl.textContent = 'GRAB & CLIMB';
+      this.ammoTextEl.style.color = '#69f0ae';
+    } else {
+      this.weaponNameEl.textContent = snap.weaponName;
+      this.weaponTierEl.textContent = snap.hasGatlingBonus
+        ? '⭐ STOLEN T5'
+        : `TIER ${snap.weaponTier}/5`;
+      this.weaponTierEl.style.background = snap.hasGatlingBonus ? '#d97706' : '#0284c7';
+      this.ammoTextEl.textContent =
+        snap.activeWeapon === 'acorn_pistol'
+          ? '∞'
+          : `${Math.max(0, snap.shells + snap.ammoInMag)} SHELLS`;
+      this.ammoTextEl.style.color = '#ffeb3b';
+    }
 
     const copiesKey = `${snap.upgradedGunCopies}|${snap.killsWithCurrentCopy}|${snap.weaponTier}`;
     if (copiesKey !== this.lastCopiesKey) {
@@ -657,7 +666,7 @@ export class DesktopHud {
       this.vehicleBarEl.style.display = 'none';
     }
 
-    this.crosshairEl.style.display = 'block';
+    this.crosshairEl.style.display = snap.weaponHolstered ? 'none' : 'block';
   }
 
   private updateTopCenter(snap: HudSnapshot): void {

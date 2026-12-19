@@ -534,6 +534,7 @@ export class MountainHub {
   private hoopFlashTimer = 0;
   private hoopScoreCooldown = 0;
   private prevBallY = 1.0;
+  private beachBallHeld = false;
   private onHoopScore?: (pos: THREE.Vector3) => void;
 
   // Slap-Launch Cannon recoil animation
@@ -695,6 +696,7 @@ export class MountainHub {
   }
 
   public slapBeachBall(impulse: THREE.Vector3): void {
+    if (this.beachBallHeld) return;
     this.beachBallState.velocity.add(impulse);
     // Clamp max playful launch speed so ball stays fun inside the mountain hub
     const maxSpeed = 24;
@@ -704,6 +706,59 @@ export class MountainHub {
     if (this.beachBallState.velocity.y < 4.5 && impulse.length() > 2) {
       this.beachBallState.velocity.y = Math.max(this.beachBallState.velocity.y, 5.2);
     }
+  }
+
+  /**
+   * V7: Physical VR middle-finger Grip grab check for the Giant Plushie Beach Ball.
+   */
+  public tryGrabBeachBall(
+    handWorldPos: THREE.Vector3,
+    radius = 1.35
+  ): boolean {
+    if (handWorldPos.distanceTo(this.beachBallState.position) <= radius) {
+      this.beachBallHeld = true;
+      this.beachBallState.velocity.set(0, 0, 0);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * V7: Smoothly positions the held Beach Ball right at Nolan's Monk Plush paw,
+   * pausing gravity & bounce physics while held!
+   */
+  public holdBeachBallAt(handWorldPos: THREE.Vector3): void {
+    this.beachBallHeld = true;
+    const ball = this.beachBallState;
+    const floorY = ball.radius + 0.14;
+    const targetX = handWorldPos.x;
+    const targetY = Math.max(floorY, handWorldPos.y + 0.18);
+    const targetZ = handWorldPos.z;
+    ball.position.lerp(new THREE.Vector3(targetX, targetY, targetZ), 0.55);
+    ball.velocity.set(0, 0, 0);
+    this.beachBallMesh.position.copy(ball.position);
+    this.beachBallMesh.scale.set(1, 1, 1);
+  }
+
+  /**
+   * V7: Releases the Beach Ball with boosted arm-throw velocity (1.35x, clamped <= 24 m/s)
+   * so Nolan can physically carry & dunk/throw it into the Crystal Basketball Hoop!
+   */
+  public releaseBeachBall(throwVelocity: THREE.Vector3): void {
+    this.beachBallHeld = false;
+    const boosted = throwVelocity.clone().multiplyScalar(1.35);
+    const maxSpeed = 24;
+    if (boosted.length() > maxSpeed) {
+      boosted.setLength(maxSpeed);
+    }
+    if (boosted.length() > 1.5 && boosted.y > -2) {
+      boosted.y = Math.max(boosted.y, 2.2);
+    }
+    this.beachBallState.velocity.copy(boosted);
+  }
+
+  public isBeachBallHeld(): boolean {
+    return this.beachBallHeld;
   }
 
   public getBeachBallPos(): THREE.Vector3 {
@@ -2897,88 +2952,94 @@ export class MountainHub {
 
   private updateBeachBall(dt: number, playerPos?: THREE.Vector3): void {
     const ball = this.beachBallState;
+    const prevY = this.prevBallY;
     this.prevBallY = ball.position.y;
     if (this.hoopScoreCooldown > 0) this.hoopScoreCooldown -= dt;
 
-    // Gentle auto-bump when player walks/slaps right into the giant Beach Ball!
-    if (playerPos) {
-      const dx = ball.position.x - playerPos.x;
-      const dz = ball.position.z - playerPos.z;
-      const dy = ball.position.y - playerPos.y;
-      const distSq = dx * dx + dy * dy + dz * dz;
-      const touchDist = ball.radius + 0.85;
-      if (distSq < touchDist * touchDist && distSq > 1e-4) {
-        const dist = Math.sqrt(distSq);
-        const nx = dx / dist;
-        const nz = dz / dist;
-        ball.position.x += nx * (touchDist - dist);
-        ball.position.z += nz * (touchDist - dist);
-        // Playful upward & outward kick!
-        ball.velocity.x = nx * 9.5;
-        ball.velocity.z = nz * 9.5;
-        ball.velocity.y = Math.max(ball.velocity.y, 7.2);
+    if (!this.beachBallHeld) {
+      // Gentle auto-bump when player walks/slaps right into the giant Beach Ball!
+      if (playerPos) {
+        const dx = ball.position.x - playerPos.x;
+        const dz = ball.position.z - playerPos.z;
+        const dy = ball.position.y - playerPos.y;
+        const distSq = dx * dx + dy * dy + dz * dz;
+        const touchDist = ball.radius + 0.85;
+        if (distSq < touchDist * touchDist && distSq > 1e-4) {
+          const dist = Math.sqrt(distSq);
+          const nx = dx / dist;
+          const nz = dz / dist;
+          ball.position.x += nx * (touchDist - dist);
+          ball.position.z += nz * (touchDist - dist);
+          // Playful upward & outward kick!
+          ball.velocity.x = nx * 9.5;
+          ball.velocity.z = nz * 9.5;
+          ball.velocity.y = Math.max(ball.velocity.y, 7.2);
+        }
       }
+
+      // Gravity & air drag
+      ball.velocity.y -= 15.5 * dt;
+      const drag = Math.max(0, 1 - 0.35 * dt);
+      ball.velocity.x *= drag;
+      ball.velocity.z *= drag;
+
+      ball.position.addScaledVector(ball.velocity, dt);
+
+      // Ground bounce
+      const floorY = ball.radius + 0.14;
+      if (ball.position.y < floorY) {
+        ball.position.y = floorY;
+        if (ball.velocity.y < -1.2) {
+          ball.velocity.y = -ball.velocity.y * 0.76;
+        } else {
+          ball.velocity.y = 0;
+          ball.velocity.x *= Math.max(0, 1 - 1.8 * dt);
+          ball.velocity.z *= Math.max(0, 1 - 1.8 * dt);
+        }
+      }
+
+      // Keep beach ball playfully inside the Safe Zone rim (bouncy invisible rim!)
+      const relX = ball.position.x - this.safeZoneCenter.x;
+      const relZ = ball.position.z - this.safeZoneCenter.z;
+      const distFromCenter = Math.hypot(relX, relZ);
+      const maxR = this.safeZoneRadius - 2.5;
+      if (distFromCenter > maxR) {
+        const nx = relX / distFromCenter;
+        const nz = relZ / distFromCenter;
+        ball.position.x = this.safeZoneCenter.x + nx * maxR;
+        ball.position.z = this.safeZoneCenter.z + nz * maxR;
+        const dot = ball.velocity.x * nx + ball.velocity.z * nz;
+        if (dot > 0) {
+          ball.velocity.x -= 1.75 * dot * nx;
+          ball.velocity.z -= 1.75 * dot * nz;
+        }
+      }
+
+      // Sync mesh & rolling rotation
+      this.beachBallMesh.position.copy(ball.position);
+      this.beachBallMesh.rotation.z -= ball.velocity.x * dt * 0.8;
+      this.beachBallMesh.rotation.x += ball.velocity.z * dt * 0.8;
+
+      // Subtle squash on bounce
+      const squash =
+        ball.position.y <= floorY + 0.08 && Math.abs(ball.velocity.y) > 2.5
+          ? 0.84
+          : 1.0;
+      const curY = this.beachBallMesh.scale.y;
+      const nextY = curY + (squash - curY) * Math.min(1, dt * 16);
+      const xz = 1 / Math.sqrt(nextY);
+      this.beachBallMesh.scale.set(xz, nextY, xz);
     }
 
-    // Gravity & air drag
-    ball.velocity.y -= 15.5 * dt;
-    const drag = Math.max(0, 1 - 0.35 * dt);
-    ball.velocity.x *= drag;
-    ball.velocity.z *= drag;
-
-    ball.position.addScaledVector(ball.velocity, dt);
-
-    // Ground bounce
-    const floorY = ball.radius + 0.14;
-    if (ball.position.y < floorY) {
-      ball.position.y = floorY;
-      if (ball.velocity.y < -1.2) {
-        ball.velocity.y = -ball.velocity.y * 0.76;
-      } else {
-        ball.velocity.y = 0;
-        ball.velocity.x *= Math.max(0, 1 - 1.8 * dt);
-        ball.velocity.z *= Math.max(0, 1 - 1.8 * dt);
-      }
-    }
-
-    // Keep beach ball playfully inside the Safe Zone rim (bouncy invisible rim!)
-    const relX = ball.position.x - this.safeZoneCenter.x;
-    const relZ = ball.position.z - this.safeZoneCenter.z;
-    const distFromCenter = Math.hypot(relX, relZ);
-    const maxR = this.safeZoneRadius - 2.5;
-    if (distFromCenter > maxR) {
-      const nx = relX / distFromCenter;
-      const nz = relZ / distFromCenter;
-      ball.position.x = this.safeZoneCenter.x + nx * maxR;
-      ball.position.z = this.safeZoneCenter.z + nz * maxR;
-      const dot = ball.velocity.x * nx + ball.velocity.z * nz;
-      if (dot > 0) {
-        ball.velocity.x -= 1.75 * dot * nx;
-        ball.velocity.z -= 1.75 * dot * nz;
-      }
-    }
-
-    // Sync mesh & rolling rotation
-    this.beachBallMesh.position.copy(ball.position);
-    this.beachBallMesh.rotation.z -= ball.velocity.x * dt * 0.8;
-    this.beachBallMesh.rotation.x += ball.velocity.z * dt * 0.8;
-
-    // Subtle squash on bounce
-    const squash = ball.position.y <= floorY + 0.08 && Math.abs(ball.velocity.y) > 2.5 ? 0.84 : 1.0;
-    const curY = this.beachBallMesh.scale.y;
-    const nextY = curY + (squash - curY) * Math.min(1, dt * 16);
-    const xz = 1 / Math.sqrt(nextY);
-    this.beachBallMesh.scale.set(xz, nextY, xz);
-
-    // Crystal Basketball Hoop Score Check! (passes downward through rim)
+    // Crystal Basketball Hoop Score Check! (works for both thrown shots AND physical slam dunks!)
     if (this.hoopScoreCooldown <= 0) {
       const hx = ball.position.x - this.hoopCenter.x;
       const hz = ball.position.z - this.hoopCenter.z;
       const horizDist = Math.hypot(hx, hz);
       const crossedDown =
-        this.prevBallY >= this.hoopCenter.y - 0.15 &&
+        prevY >= this.hoopCenter.y - 0.15 &&
         ball.position.y <= this.hoopCenter.y + 0.45 &&
-        ball.velocity.y < 1.5;
+        (this.beachBallHeld || ball.velocity.y < 1.5);
       if (horizDist < 1.38 && crossedDown) {
         this.hoopScoreCooldown = 1.6;
         this.hoopFlashTimer = 1.1;

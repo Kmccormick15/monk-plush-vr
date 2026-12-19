@@ -29,7 +29,10 @@ export interface VRPlushArmRig {
   furMaterial: THREE.MeshLambertMaterial;
   bellyMaterial: THREE.MeshLambertMaterial;
   accentMaterial: THREE.MeshLambertMaterial;
+  fingerPivots: THREE.Group[];
+  thumbPivot: THREE.Group;
   applySkin: (skin: SkinDef) => void;
+  setGrabPose: (gripping: boolean) => void;
 }
 
 export interface BoxerBuddyRig {
@@ -1255,24 +1258,47 @@ export function createVRPlushArm(skinIdOrDef: string | SkinDef, side: 'left' | '
   palmStitch.position.set(0, -0.004, 0.005);
   handGroup.add(palmStitch);
 
-  // Chunky plush fingers & thumb with light fingertip pads
+  // Chunky plush fingers & thumb mounted in articulated pivots so middle-finger Grip curls a grabbing fist!
   const s = side === 'left' ? -1 : 1;
+  const thumbPivot = new THREE.Group();
+  thumbPivot.position.set(-s * 0.082, -0.01, -0.015);
   const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.029, 0.05, 4, 6), furMaterial);
-  thumb.position.set(-s * 0.09, -0.01, -0.02);
+  thumb.position.set(-s * 0.012, 0, -0.012);
   thumb.rotation.z = s * 0.95;
   thumb.rotation.x = -0.35;
-  handGroup.add(thumb);
+  thumbPivot.add(thumb);
+  handGroup.add(thumbPivot);
 
+  const fingerPivots: THREE.Group[] = [];
   for (let i = -1; i <= 1; i++) {
+    const pivot = new THREE.Group();
+    pivot.position.set(i * 0.046, -0.005, -0.088);
+
     const finger = new THREE.Mesh(new THREE.CapsuleGeometry(0.025, 0.056, 4, 6), furMaterial);
-    finger.position.set(i * 0.046, -0.005, -0.118);
+    finger.position.set(0, 0, -0.032);
     finger.rotation.x = Math.PI * 0.48;
-    handGroup.add(finger);
+    pivot.add(finger);
 
     const fingerPad = new THREE.Mesh(new THREE.SphereGeometry(0.018, 6, 6), bellyMaterial);
-    fingerPad.position.set(i * 0.046, -0.024, -0.142);
-    handGroup.add(fingerPad);
+    fingerPad.position.set(0, -0.018, -0.056);
+    pivot.add(fingerPad);
+
+    handGroup.add(pivot);
+    fingerPivots.push(pivot);
   }
+
+  let currentGripping = false;
+  const setGrabPose = (gripping: boolean) => {
+    if (gripping === currentGripping) return;
+    currentGripping = gripping;
+    const curlAngle = gripping ? -1.32 : 0;
+    for (let i = 0; i < fingerPivots.length; i++) {
+      fingerPivots[i].rotation.x = curlAngle;
+    }
+    thumbPivot.rotation.x = gripping ? -0.78 : 0;
+    thumbPivot.rotation.y = gripping ? s * 0.45 : 0;
+    palmMesh.scale.set(gripping ? 1.0 : 1.06, gripping ? 0.78 : 0.62, gripping ? 1.06 : 1.22);
+  };
 
   // Glowing monk wrist prayer bead bracelet (6 chunky beads)
   for (let i = 0; i < 6; i++) {
@@ -1317,8 +1343,16 @@ export function createVRPlushArm(skinIdOrDef: string | SkinDef, side: 'left' | '
     furMaterial,
     bellyMaterial,
     accentMaterial,
-    applySkin
+    fingerPivots,
+    thumbPivot,
+    applySkin,
+    setGrabPose
   };
+}
+
+/** Curls or opens a VR Monk Plush paw when holding middle-finger Grip */
+export function setHandGrabPose(arm: VRPlushArmRig, gripping: boolean): void {
+  arm.setGrabPose(gripping);
 }
 
 /**

@@ -50,7 +50,9 @@ npm run play
 ### 🥽 Meta Quest 3 VR Controls (Pure Gorilla-Tag Arms-Only!)
 | Action | Control |
 |---|---|
-| **Move / Run / Bound / Climb (ARMS ONLY!)** | Your waist sits low like Gorilla Tag — swing & slap the ground, ramps, walls, or mushrooms with your **Monk Plush palms** to run, climb, & leap! *(Pure arms-only movement — no stick walking!)* |
+| **Move / Run / Bound / Leap (ARMS ONLY!)** | Your waist sits low like Gorilla Tag — **push light = short step, push hard = FLY FAR!** Swing & slap the ground, ramps, walls, or mushrooms with your **Monk Plush palms**! |
+| **Grab & Climb Walls / Grab Beach Ball** | Hold **Middle-Finger Grip** on **EITHER or BOTH hands** to curl your plush paws, hang & climb hand-over-hand up cliffs (release to fling!), or physically grab, carry, & dunk the Beach Ball! |
+| **Switch Gun ↔ Free Hands** | **Click Right Joystick** (`buttons[3]`) to holster your gun for 2-hand Gorilla climbing, or click again to pop your gun right back! |
 | **Snap Turn** | **Right Thumbstick** crisp 35° snap turn |
 | **Shoot Weapon / Plane Cannons / Gatling** | **Right or Left Trigger** (built-in VR Laser Sight + automatic seamless reload!) |
 | **Plane Afterburner Boost** | **Left Trigger** while flying! |
@@ -59,7 +61,7 @@ npm run play
 | **Buy Shop Items / Upgrade Gun / Toggle Music (Zero Menus!)** | **SLAP, SHOOT, or GRIP** the giant 3D glowing arcade buttons on the Shop counter, Upgrade Pedestal, or Hub Jukebox (`🎵 MUSIC`)! |
 | **Enter Any Portal / Return to Hub / Warp to Checkpoint** | Just **BOUND or SLAP straight in**! Every Checkpoint has a **`🏠 MAIN HUB`** portal, and the Hub has a **`⚡ WARP TO CP`** pad to jump right back! |
 | **Pet & Help Scout (Your 3-Legged Boxer!)** | Reach out and **pat Scout's head/back** with your Monk Plush palm (or press **Grip** nearby) to heal him to 100%, shower hearts, & unleash **Super Scout Mode!** |
-| **Check Wrist Display** | Glance at your **Left Monk Plush Wrist** for 3 giant visual bars: **❤️ HP**, **💎 Crystals + 🔫 Ammo**, and **🐾 Scout HP**! |
+| **Check Monk Watch** | Glance at your **Left Monk Watch** for 3 giant bars: **❤️ HP**, **💎 Crystals + 🔫 Ammo / 🖐️ Hands**, and **🐾 Scout HP**! |
 
 ### 🖥️ Desktop Preview Controls (Keyboard & Mouse)
 | Action | Control |
@@ -73,6 +75,7 @@ npm run play
 | **Pet & Help Scout (Your 3-Legged Boxer!)** | `F` (or `E` nearby) — heals Scout to 100%, boosts his power 2× & gives you +15 HP! |
 | **Open Shop / Upgrade Station** | `B` (Shop) or `U` (Upgrade Station) |
 | **Toggle Arcade Music** | `M` |
+| **Switch Gun ↔ Free Hands** | `H` |
 | **Switch Weapons** | `1` – `5` |
 | **Main Menu / Unlock Cursor** | `Esc` |
 

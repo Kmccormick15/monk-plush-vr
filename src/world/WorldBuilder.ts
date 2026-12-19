@@ -453,6 +453,25 @@ export class WorldBuilder {
     this.hub.slapBeachBall(impulse);
   }
 
+  public tryGrabBeachBall(
+    handWorldPos: THREE.Vector3,
+    radius = 1.35
+  ): boolean {
+    return this.hub.tryGrabBeachBall(handWorldPos, radius);
+  }
+
+  public holdBeachBallAt(handWorldPos: THREE.Vector3): void {
+    this.hub.holdBeachBallAt(handWorldPos);
+  }
+
+  public releaseBeachBall(throwVelocity: THREE.Vector3): void {
+    this.hub.releaseBeachBall(throwVelocity);
+  }
+
+  public isBeachBallHeld(): boolean {
+    return this.hub.isBeachBallHeld();
+  }
+
   public getBeachBallPos(): THREE.Vector3 {
     return this.hub.getBeachBallPos();
   }

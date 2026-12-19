@@ -86,6 +86,19 @@ export interface MonkPlushDebugAPI {
     rawHandY?: number
   ) => ReturnType<LocomotionVR['simulateVRStandingPalmReach']>;
   simulateGorillaArmStroke: () => ReturnType<LocomotionVR['simulateGorillaArmStroke']>;
+  simulatePushComparison: () => ReturnType<LocomotionVR['simulatePushComparison']>;
+  simulateWallGrabClimb: () => ReturnType<LocomotionVR['simulateWallGrabClimb']>;
+  simulateHolsterToggle: () => {
+    weaponHolstered: boolean;
+    weaponVisible: boolean;
+    canFire: boolean;
+  };
+  grabAndThrowBall: () => {
+    grabbed: boolean;
+    heldWhileGripping: boolean;
+    heldAfterRelease: boolean;
+    ballPosAfterHold: { x: number; y: number; z: number };
+  };
   getMusicMode: () => ReturnType<SoundEngine['getMusicMode']>;
   triggerHubWarpCheckpoint: () => boolean;
   triggerPlayerRespawn: () => void;
@@ -157,6 +170,7 @@ export class GameApp {
   private buddyEnemyHitCooldown = 0;
   private physicalPadCooldown = 0;
   private adventureInitialized = false;
+  private heldBallHand: 'left' | 'right' | null = null;
   private shopOpenOrigin = new THREE.Vector3();
 
   private readonly tmpVec = new THREE.Vector3();
@@ -843,6 +857,11 @@ export class GameApp {
 
     this.mode = newMode;
     this.portalGraceTimer = 2.5;
+    if (this.heldBallHand) {
+      this.locomotion.setHandHoldingExternal(this.heldBallHand, false);
+      this.world.releaseBeachBall(new THREE.Vector3(0, 1, 0));
+      this.heldBallHand = null;
+    }
     this.weapons.clear();
     this.throwables.clear();
     if (!stayingOnMountain) {
@@ -1081,7 +1100,9 @@ export class GameApp {
 
   private syncWeaponVisibility(): void {
     this.locomotion.getWeaponMount().visible = !(
-      this.playerState.inPlane || this.playerState.inTurret
+      this.playerState.inPlane ||
+      this.playerState.inTurret ||
+      this.locomotion.isWeaponHolstered()
     );
   }
 
@@ -1607,7 +1628,8 @@ export class GameApp {
       isVR: this.locomotion.isVRPresenting(),
       planeSpeed: skyTelemetry?.speed,
       planeAltitude: skyTelemetry?.altitude,
-      buddy: this.buddy.getSnapshot(this.locomotion.getPlayerColliderPos())
+      buddy: this.buddy.getSnapshot(this.locomotion.getPlayerColliderPos()),
+      weaponHolstered: this.locomotion.isWeaponHolstered()
     };
   }
 
@@ -1678,22 +1700,65 @@ export class GameApp {
       return;
     }
 
-    // Mountain Hub Toys: Beach Ball slap by palms or player body
-    if ((this.mode === 'hub' || this.mode === 'adventure') && this.ballSlapCooldown <= 0) {
-      const ballPos = this.world.getBeachBallPos();
-      const leftDist = palms.left.distanceTo(ballPos);
-      const rightDist = palms.right.distanceTo(ballPos);
-      const bodyDist = playerPos.distanceTo(ballPos);
-      if (leftDist < 1.15 || rightDist < 1.15 || bodyDist < 1.35) {
-        const pushDir = this.tmpVec.copy(ballPos).sub(playerPos);
-        pushDir.y = 0;
-        if (pushDir.lengthSq() < 0.01) pushDir.set(0, 0, -1);
-        pushDir.normalize().multiplyScalar(11.5);
-        pushDir.y = 7.8;
-        this.world.slapBeachBall(pushDir);
-        this.sound.playBoingBall();
-        this.locomotion.triggerHaptic('both', 0.45, 55);
-        this.ballSlapCooldown = 0.28;
+    // Right-Joystick Click (VR buttons[3]) / Desktop [H] Gun <-> Hands-Free Toggle!
+    if (input.holsterJustToggled) {
+      this.syncWeaponVisibility();
+      const holstered = this.locomotion.isWeaponHolstered();
+      this.announce(
+        holstered ? '🖐️ HANDS FREE!' : '🔫 GUN READY!',
+        holstered ? 'Middle-Finger Grip to Grab & Climb!' : WEAPON_DEFS[this.playerState.activeWeapon].name,
+        holstered ? '#00e676' : '#ffca28',
+        1.8
+      );
+    }
+
+    // Mountain Hub Toys: Both-Hand Middle-Finger Grip Beach Ball Grab/Hold/Throw + Palm Slap!
+    if (this.mode === 'hub' || this.mode === 'adventure') {
+      const grabStates = this.locomotion.getHandGrabStates();
+      if (this.heldBallHand === null) {
+        const sides: Array<'left' | 'right'> = ['left', 'right'];
+        for (const side of sides) {
+          const hand = grabStates[side];
+          if (hand.justPressed && !hand.holdingSurface) {
+            if (this.world.tryGrabBeachBall(hand.worldPos, 1.35)) {
+              this.heldBallHand = side;
+              this.locomotion.setHandHoldingExternal(side, true);
+              this.sound.playGrabClack();
+              this.locomotion.triggerHaptic(side, 0.55, 65);
+              this.announce('🏀 BALL GRABBED!', 'Throw or Dunk!', '#ffca28', 1.6);
+              break;
+            }
+          }
+        }
+      } else {
+        const hand = grabStates[this.heldBallHand];
+        if (hand.gripping) {
+          this.world.holdBeachBallAt(hand.worldPos);
+        } else {
+          this.world.releaseBeachBall(hand.worldVel);
+          this.locomotion.setHandHoldingExternal(this.heldBallHand, false);
+          this.sound.playBoingBall();
+          this.locomotion.triggerHaptic(this.heldBallHand, 0.45, 50);
+          this.heldBallHand = null;
+        }
+      }
+
+      if (!this.world.isBeachBallHeld() && this.ballSlapCooldown <= 0) {
+        const ballPos = this.world.getBeachBallPos();
+        const leftDist = palms.left.distanceTo(ballPos);
+        const rightDist = palms.right.distanceTo(ballPos);
+        const bodyDist = playerPos.distanceTo(ballPos);
+        if (leftDist < 1.15 || rightDist < 1.15 || bodyDist < 1.35) {
+          const pushDir = this.tmpVec.copy(ballPos).sub(playerPos);
+          pushDir.y = 0;
+          if (pushDir.lengthSq() < 0.01) pushDir.set(0, 0, -1);
+          pushDir.normalize().multiplyScalar(11.5);
+          pushDir.y = 7.8;
+          this.world.slapBeachBall(pushDir);
+          this.sound.playBoingBall();
+          this.locomotion.triggerHaptic('both', 0.45, 55);
+          this.ballSlapCooldown = 0.28;
+        }
       }
     }
 
@@ -1864,15 +1929,17 @@ export class GameApp {
         }
       }
 
-      // Firing weapon (outside vehicles)
+      // Firing weapon (outside vehicles AND only when gun is NOT holstered!)
       if (!this.playerState.inPlane && !this.playerState.inTurret) {
-        const wepDef = WEAPON_DEFS[this.playerState.activeWeapon];
-        const wantsFire = wepDef.isAuto ? input.fireHeld : input.fireJustPressed;
-        if (wantsFire) {
-          this.weapons.firePlayerWeapon(aimRay, this.playerState);
+        if (!this.locomotion.isWeaponHolstered()) {
+          const wepDef = WEAPON_DEFS[this.playerState.activeWeapon];
+          const wantsFire = wepDef.isAuto ? input.fireHeld : input.fireJustPressed;
+          if (wantsFire) {
+            this.weapons.firePlayerWeapon(aimRay, this.playerState);
+          }
         }
 
-        // Grenade & Smoke Bombs
+        // Grenade & Smoke Bombs (always throwable on foot!)
         if (input.grenadeJustPressed) {
           const thr = this.locomotion.getThrowOriginAndVelocity('left');
           if (this.throwables.throwGrenade(thr.origin, thr.velocity, this.playerState)) {
@@ -2138,6 +2205,7 @@ export class GameApp {
         this.syncWeaponMesh();
       },
       fireShot: () => {
+        if (this.locomotion.isWeaponHolstered()) return false;
         return this.weapons.firePlayerWeapon(
           this.locomotion.getAimRay(),
           this.playerState
@@ -2236,6 +2304,51 @@ export class GameApp {
             ? this.skywar.getColliders()
             : this.world.getColliders()
         ),
+      simulatePushComparison: () =>
+        this.locomotion.simulatePushComparison(
+          this.mode === 'skywar'
+            ? this.skywar.getColliders()
+            : this.world.getColliders()
+        ),
+      simulateWallGrabClimb: () => this.locomotion.simulateWallGrabClimb(),
+      simulateHolsterToggle: () => {
+        const holstered = this.locomotion.toggleWeaponHolster();
+        this.syncWeaponVisibility();
+        this.announce(
+          holstered ? '🖐️ HANDS FREE!' : '🔫 GUN READY!',
+          holstered ? 'Grab & Climb!' : WEAPON_DEFS[this.playerState.activeWeapon].name,
+          holstered ? '#00e676' : '#ffca28',
+          1.8
+        );
+        return {
+          weaponHolstered: holstered,
+          weaponVisible: this.locomotion.getWeaponMount().visible,
+          canFire: !holstered
+        };
+      },
+      grabAndThrowBall: () => {
+        if (this.mode !== 'hub' && this.mode !== 'adventure') {
+          this.startPlay('hub');
+        }
+        const ballPos = this.world.getBeachBallPos();
+        const grabbed = this.world.tryGrabBeachBall(ballPos, 1.5);
+        const holdTarget = ballPos.clone().add(new THREE.Vector3(0, 1.35, -0.45));
+        this.world.holdBeachBallAt(holdTarget);
+        const heldWhileGripping = this.world.isBeachBallHeld();
+        const posAfterHold = this.world.getBeachBallPos();
+        this.world.releaseBeachBall(new THREE.Vector3(0, 8.5, -10.0));
+        const heldAfterRelease = this.world.isBeachBallHeld();
+        return {
+          grabbed,
+          heldWhileGripping,
+          heldAfterRelease,
+          ballPosAfterHold: {
+            x: Number(posAfterHold.x.toFixed(2)),
+            y: Number(posAfterHold.y.toFixed(2)),
+            z: Number(posAfterHold.z.toFixed(2))
+          }
+        };
+      },
       getMusicMode: () => this.sound.getMusicMode(),
       triggerHubWarpCheckpoint: () => this.warpToCheckpoint(),
       triggerPlayerRespawn: () => this.handlePlayerKO(),
@@ -2259,7 +2372,10 @@ export class GameApp {
         shopOpen: this.shopUI.openState,
         menuVisible: this.mainMenu.isVisible,
         ammo: this.weapons.getAmmoStatus(this.playerState),
-        canFire: !this.shopUI.openState && !this.mainMenu.isVisible
+        canFire:
+          !this.shopUI.openState &&
+          !this.mainMenu.isVisible &&
+          !this.locomotion.isWeaponHolstered()
       }),
       walkTo: (x: number, y: number, z: number, yaw = 0) => {
         this.tmpVec.set(x, y, z);

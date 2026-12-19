@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   AimRay,
+  BothHandsGrabState,
   ColliderBox,
   InputState,
   MirrorPose,
@@ -8,7 +9,12 @@ import {
   VehicleMode,
   VRHandState
 } from '../types';
-import { createVRPlushArm, getSkinDef, VRPlushArmRig } from '../assets/ProceduralAssets';
+import {
+  createVRPlushArm,
+  getSkinDef,
+  setHandGrabPose,
+  VRPlushArmRig
+} from '../assets/ProceduralAssets';
 import { SoundEngine } from '../audio/SoundEngine';
 
 export type { MirrorPose };
@@ -21,10 +27,13 @@ const STEP_UP_MAX = 0.68; // Smooth anti-stuck step-up over stairs, bridge lips 
 const DESKTOP_EYE_HEIGHT = 1.48;
 const VR_TARGET_EYE_HEIGHT = 0.98; // Waist skims right near ground like real Gorilla Tag!
 const PALM_RADIUS = 0.16; // Crisp Gorilla-Tag palm sphere
+const GRAB_RADIUS = 0.28; // Generous middle-finger Grip surface grabbing radius!
 const MAX_PULL_PER_FRAME = 0.95;
-const MAX_LAUNCH_SPEED = 13.5;
-const GORILLA_LAUNCH_BOOST = 1.18;
-const VEL_HISTORY_SIZE = 6;
+const MAX_GORILLA_LAUNCH_SPEED = 16.5;
+const MAX_GRAB_FLING_SPEED = 16.0;
+const GRAB_FLING_BOOST = 1.35;
+const PEAK_VEL_HISTORY = 4; // 4-frame rolling PEAK velocity buffer per hand (zero dilution!)
+const PUSH_GLIDE_GRACE_SEC = 0.22; // Low-friction post-push glide window so hard slaps fly far!
 const SNAP_TURN_ANGLE = THREE.MathUtils.degToRad(35);
 const EVENT_HOLD_SAFETY_MS = 3000;
 
@@ -40,8 +49,11 @@ function createEmptyVRHand(): VRHandState {
     grip: 0,
     gripPressed: false,
     gripJustPressed: false,
+    gripJustReleased: false,
     thumbstickX: 0,
     thumbstickY: 0,
+    thumbstickClick: false,
+    thumbstickClickJustPressed: false,
     buttonA: false,
     buttonAJustPressed: false,
     buttonB: false,
@@ -81,11 +93,73 @@ export interface GorillaArmStrokeResult {
   armsOnlyVerified: boolean;
 }
 
-interface GorillaHandConstraint {
+export interface PushComparisonResult {
+  lightPushSpeed: number;
+  lightLaunchSpeed: number;
+  lightDistance: number;
+  hardPushSpeed: number;
+  hardLaunchSpeed: number;
+  hardDistance: number;
+  distanceRatio: number;
+  vrArmsOnly: boolean;
+  passed: boolean;
+}
+
+export interface WallGrabClimbResult {
+  grabLocked: boolean;
+  pullHeightGained: number;
+  flingSpeedY: number;
+  flingTotalSpeed: number;
+  passed: boolean;
+}
+
+export interface HolsterToggleResult {
+  holsteredState: boolean;
+  weaponVisibleAfterHolster: boolean;
+  restoredState: boolean;
+  weaponVisibleAfterRestore: boolean;
+  passed: boolean;
+}
+
+interface GorillaHandTracker {
+  // True local swing velocity tracking
+  hasPrevLocal: boolean;
+  prevVirtualLocal: THREE.Vector3;
+  peakPushHistory: THREE.Vector3[];
+  peakHistoryIdx: number;
+  worldVel: THREE.Vector3;
+
+  // Surface push constraint
   wasTouching: boolean;
   hasClamped: boolean;
   lastClampedWorld: THREE.Vector3;
   visualClampedWorld: THREE.Vector3 | null;
+
+  // Middle-finger Grip (`buttons[1]`) physical grabbing & climbing
+  holdingSurface: boolean;
+  holdingExternal: boolean;
+  grabAnchorWorld: THREE.Vector3;
+  grabPullHistory: THREE.Vector3[];
+  grabHistoryIdx: number;
+}
+
+function createGorillaHandTracker(): GorillaHandTracker {
+  return {
+    hasPrevLocal: false,
+    prevVirtualLocal: new THREE.Vector3(),
+    peakPushHistory: Array.from({ length: PEAK_VEL_HISTORY }, () => new THREE.Vector3()),
+    peakHistoryIdx: 0,
+    worldVel: new THREE.Vector3(),
+    wasTouching: false,
+    hasClamped: false,
+    lastClampedWorld: new THREE.Vector3(),
+    visualClampedWorld: null,
+    holdingSurface: false,
+    holdingExternal: false,
+    grabAnchorWorld: new THREE.Vector3(),
+    grabPullHistory: Array.from({ length: PEAK_VEL_HISTORY }, () => new THREE.Vector3()),
+    grabHistoryIdx: 0
+  };
 }
 
 export class LocomotionVR {
@@ -107,6 +181,10 @@ export class LocomotionVR {
   private readonly vrLaserDotMat: THREE.MeshBasicMaterial;
   private laserSightOverride: boolean | null = null;
 
+  // Right-joystick click (`buttons[3]`) / Desktop `H` Gun <-> Free Hand toggle
+  private weaponHolstered = false;
+  private pendingHolsterToggle = false;
+
   // WebXR controller groups & event-backed states (live-gamepad authoritative, NEVER sticks!)
   private readonly controller0: THREE.XRTargetRaySpace;
   private readonly controller1: THREE.XRTargetRaySpace;
@@ -126,24 +204,9 @@ export class LocomotionVR {
   private readonly leftVirtualLocal = new THREE.Vector3();
   private readonly rightVirtualLocal = new THREE.Vector3();
 
-  // True Gorilla Tag 1:1 surface-constraint & 6-frame velocity history buffer
-  private readonly leftConstraint: GorillaHandConstraint = {
-    wasTouching: false,
-    hasClamped: false,
-    lastClampedWorld: new THREE.Vector3(),
-    visualClampedWorld: null
-  };
-  private readonly rightConstraint: GorillaHandConstraint = {
-    wasTouching: false,
-    hasClamped: false,
-    lastClampedWorld: new THREE.Vector3(),
-    visualClampedWorld: null
-  };
-  private readonly velHistory: THREE.Vector3[] = Array.from(
-    { length: VEL_HISTORY_SIZE },
-    () => new THREE.Vector3()
-  );
-  private velHistoryIdx = 0;
+  // Per-hand V7 Gorilla Tag swing-velocity, constraint, and middle-finger Grip grab trackers
+  private readonly leftTracker = createGorillaHandTracker();
+  private readonly rightTracker = createGorillaHandTracker();
 
   // Physics state
   private readonly velocity = new THREE.Vector3();
@@ -151,6 +214,7 @@ export class LocomotionVR {
   private coyoteTimer = 0;
   private bounceCooldown = 0;
   private slapSoundCooldown = 0;
+  private pushLaunchGraceTimer = 0; // 0.22s low-friction post-push glide window!
   private snapTurnReady = true;
   private readonly leftPalmWorld = new THREE.Vector3();
   private readonly rightPalmWorld = new THREE.Vector3();
@@ -231,6 +295,8 @@ export class LocomotionVR {
     interactJustPressed: false,
     interactHeld: false,
     petPressed: false,
+    weaponHolstered: false,
+    holsterJustToggled: false,
     exitVehicleJustPressed: false,
     weaponSlotJustPressed: null,
     throttle: 0,
@@ -315,12 +381,11 @@ export class LocomotionVR {
       this.rigPostureDrop = Math.max(0.25, this.standingEyeHeight - VR_TARGET_EYE_HEIGHT);
       this.vrOriginGroup.position.set(0, -this.rigPostureDrop, 0);
       this.sound.unlock();
-      // In VR, HMD handles height & orientation from local-floor origin
       this.desktopPitchPivot.position.set(0, 0, 0);
       this.desktopPitchPivot.rotation.set(0, 0, 0);
       this.camera.position.set(0, 0, 0);
       this.camera.rotation.set(0, 0, 0);
-      this.resetGorillaConstraints();
+      this.resetGorillaTrackers();
       this.resetXREventStates();
       this.syncActiveXRInputSources();
       this.onVRChangeCallbacks.forEach((cb) => cb(true));
@@ -333,7 +398,7 @@ export class LocomotionVR {
       this.rightXRSource = null;
       this.leftControllerGroup = null;
       this.rightControllerGroup = null;
-      this.resetGorillaConstraints();
+      this.resetGorillaTrackers();
       this.resetXREventStates();
       this.desktopPitchPivot.position.set(0, DESKTOP_EYE_HEIGHT, 0);
       this.desktopPitchPivot.rotation.set(this.pitch, 0, 0);
@@ -347,17 +412,26 @@ export class LocomotionVR {
     this.checkVRSupport();
   }
 
-  private resetGorillaConstraints(): void {
-    this.leftConstraint.wasTouching = false;
-    this.leftConstraint.hasClamped = false;
-    this.leftConstraint.visualClampedWorld = null;
-    this.rightConstraint.wasTouching = false;
-    this.rightConstraint.hasClamped = false;
-    this.rightConstraint.visualClampedWorld = null;
-    for (let i = 0; i < this.velHistory.length; i++) {
-      this.velHistory[i].set(0, 0, 0);
+  private resetHandTracker(t: GorillaHandTracker): void {
+    t.hasPrevLocal = false;
+    t.wasTouching = false;
+    t.hasClamped = false;
+    t.visualClampedWorld = null;
+    t.holdingSurface = false;
+    t.holdingExternal = false;
+    t.worldVel.set(0, 0, 0);
+    for (let i = 0; i < PEAK_VEL_HISTORY; i++) {
+      t.peakPushHistory[i].set(0, 0, 0);
+      t.grabPullHistory[i].set(0, 0, 0);
     }
-    this.velHistoryIdx = 0;
+    t.peakHistoryIdx = 0;
+    t.grabHistoryIdx = 0;
+  }
+
+  private resetGorillaTrackers(): void {
+    this.resetHandTracker(this.leftTracker);
+    this.resetHandTracker(this.rightTracker);
+    this.pushLaunchGraceTimer = 0;
   }
 
   private resetXREventStates(): void {
@@ -397,15 +471,13 @@ export class LocomotionVR {
         this.leftXRSource = null;
         this.leftControllerGroup = null;
         this.inputState.leftHand.connected = false;
-        this.leftConstraint.wasTouching = false;
-        this.leftConstraint.hasClamped = false;
+        this.resetHandTracker(this.leftTracker);
       }
       if (this.rightControllerGroup === ctrl) {
         this.rightXRSource = null;
         this.rightControllerGroup = null;
         this.inputState.rightHand.connected = false;
-        this.rightConstraint.wasTouching = false;
-        this.rightConstraint.hasClamped = false;
+        this.resetHandTracker(this.rightTracker);
       }
     });
 
@@ -435,8 +507,7 @@ export class LocomotionVR {
       }
       this.leftXRSource = source;
       this.leftControllerGroup = ctrl;
-      this.leftConstraint.wasTouching = false;
-      this.leftConstraint.hasClamped = false;
+      this.resetHandTracker(this.leftTracker);
     } else if (source.handedness === 'right') {
       if (this.leftControllerGroup === ctrl) {
         this.leftControllerGroup = null;
@@ -444,22 +515,18 @@ export class LocomotionVR {
       }
       this.rightXRSource = source;
       this.rightControllerGroup = ctrl;
-      this.rightConstraint.wasTouching = false;
-      this.rightConstraint.hasClamped = false;
+      this.resetHandTracker(this.rightTracker);
     } else if (!this.rightControllerGroup || this.rightControllerGroup === ctrl) {
       this.rightXRSource = source;
       this.rightControllerGroup = ctrl;
-      this.rightConstraint.wasTouching = false;
-      this.rightConstraint.hasClamped = false;
+      this.resetHandTracker(this.rightTracker);
     } else {
       this.leftXRSource = source;
       this.leftControllerGroup = ctrl;
-      this.leftConstraint.wasTouching = false;
-      this.leftConstraint.hasClamped = false;
+      this.resetHandTracker(this.leftTracker);
     }
   }
 
-  /** Re-syncs active Quest 3 inputSources if controllers attach, wake from sleep, or swap handedness */
   private syncActiveXRInputSources(): void {
     const session = this.renderer.xr.getSession();
     if (!session) return;
@@ -475,12 +542,109 @@ export class LocomotionVR {
     }
   }
 
+  // === RIGHT-JOYSTICK CLICK (`buttons[3]`) / DESKTOP `H` GUN <-> FREE HAND TOGGLE ===
+
+  public isWeaponHolstered(): boolean {
+    return this.weaponHolstered;
+  }
+
+  public setWeaponHolstered(holstered: boolean, silent = false): void {
+    if (this.weaponHolstered === holstered) return;
+    this.weaponHolstered = holstered;
+    this.inputState.weaponHolstered = holstered;
+    this.rightArmRig.weaponMount.visible = !holstered && this.vehicleMode === 'none';
+    if (holstered) {
+      this.vrLaserGroup.visible = false;
+    }
+    if (!silent) {
+      this.sound.playHolsterToggle(holstered);
+      this.triggerHaptic('right', 0.45, 45);
+    }
+  }
+
+  public toggleWeaponHolster(): boolean {
+    this.setWeaponHolstered(!this.weaponHolstered, false);
+    return this.weaponHolstered;
+  }
+
+  /** Marks a hand as carrying an external toy (e.g. Beach Ball) so Grip won't also lock to the ground */
+  public setHandHoldingExternal(hand: 'left' | 'right', holding: boolean): void {
+    const tracker = hand === 'left' ? this.leftTracker : this.rightTracker;
+    tracker.holdingExternal = holding;
+    if (holding) {
+      tracker.holdingSurface = false;
+    }
+  }
+
+  /** Returns live middle-finger Grip states, positions, and swing velocities for BOTH hands */
+  public getHandGrabStates(): BothHandsGrabState {
+    const lh = this.inputState.leftHand;
+    const rh = this.inputState.rightHand;
+    return {
+      left: {
+        gripping: this.isVR ? lh.gripPressed : Boolean(this.inputState.interactHeld),
+        justPressed: this.isVR ? lh.gripJustPressed : this.inputState.interactJustPressed,
+        justReleased: this.isVR ? Boolean(lh.gripJustReleased) : false,
+        worldPos: this.leftPalmWorld.clone(),
+        worldVel: this.leftTracker.worldVel.clone(),
+        holdingSurface: this.leftTracker.holdingSurface
+      },
+      right: {
+        gripping: this.isVR ? rh.gripPressed : Boolean(this.inputState.interactHeld),
+        justPressed: this.isVR ? rh.gripJustPressed : this.inputState.interactJustPressed,
+        justReleased: this.isVR ? Boolean(rh.gripJustReleased) : false,
+        worldPos: this.rightPalmWorld.clone(),
+        worldVel: this.rightTracker.worldVel.clone(),
+        holdingSurface: this.rightTracker.holdingSurface
+      }
+    };
+  }
+
+  /**
+   * Computes authentic Gorilla-Tag non-linear Light-vs-Hard launch velocity from a raw push vector!
+   * - Light push (`speed < 1.1 m/s`): `mult = 0.85` -> gentle, controllable small step!
+   * - Hard push (`speed >= 1.1 m/s`): `mult = 1.0 + min(2.6, (speed - 0.9)^1.35 * 1.15)` -> FLIES FAR & HIGH!
+   */
+  public computeGorillaPushLaunch(rawPushVel: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+    const speed = rawPushVel.length();
+    if (speed < 0.05) {
+      return out.set(0, 0, 0);
+    }
+    const mult =
+      speed < 1.1
+        ? 0.85
+        : 1.0 + Math.min(2.6, Math.pow(speed - 0.9, 1.35) * 1.15);
+
+    out.copy(rawPushVel).multiplyScalar(mult);
+
+    // Crisp Gorilla-Tag upward vault lift on strong arm swings
+    const upLift = Math.max(out.y, speed > 1.5 ? speed * 0.65 : 0);
+    out.y = upLift;
+
+    const len = out.length();
+    if (len > MAX_GORILLA_LAUNCH_SPEED) {
+      out.multiplyScalar(MAX_GORILLA_LAUNCH_SPEED / len);
+    }
+    return out;
+  }
+
+  private getPeakVector(buffer: THREE.Vector3[], out: THREE.Vector3): THREE.Vector3 {
+    let bestSq = 0;
+    let bestIdx = 0;
+    for (let i = 0; i < buffer.length; i++) {
+      const sq = buffer[i].lengthSq();
+      if (sq > bestSq) {
+        bestSq = sq;
+        bestIdx = i;
+      }
+    }
+    return out.copy(buffer[bestIdx]);
+  }
+
   /**
    * Computes authentic Gorilla-Tag waist-to-ground monkey-arm palm position in `vrOriginGroup`-local space!
-   * - Because `vrOriginGroup.position.y = -rigPostureDrop` (bringing virtual eye height to ~0.98m so Nolan's
-   *   waist skims cleanly right near virtual ground), standing with relaxed arms puts BOTH palms right at
-   *   virtual ground level `y = 0` WITHOUT crouching or squatting!
-   * - Raised hands at chest/aim height stay 1:1 exact relative to eyes for dead-on gun aiming!
+   * Standing relaxed hands naturally sit at virtual floor `y = 0` without crouching/squatting,
+   * while raised aiming hands remain 1:1 exact relative to eyes.
    */
   public computeVirtualVRPalmLocal(
     ctrlLocal: THREE.Vector3,
@@ -493,7 +657,6 @@ export class LocomotionVR {
     const chestY = Math.max(0.68, eyeH - 0.24);
     const loweredSpan = Math.max(0.32, eyeH * 0.37);
 
-    // 1.25x monkey-arm horizontal reach from chest/shoulders
     out.x = headLocal.x + (ctrlLocal.x - headLocal.x) * 1.25;
     out.z = headLocal.z + (ctrlLocal.z - headLocal.z) * 1.25;
 
@@ -519,7 +682,6 @@ export class LocomotionVR {
     const hand = new THREE.Vector3(0.28, rawHandY, -0.32);
     const out = new THREE.Vector3();
     this.computeVirtualVRPalmLocal(hand, head, out, standingEyeHeight);
-    // World height above virtual ground = vrOriginGroup-local Y minus rigPostureDrop
     const virtualPalmY = out.y - drop;
     return {
       standingEyeHeight,
@@ -532,12 +694,7 @@ export class LocomotionVR {
     };
   }
 
-  /**
-   * Deterministic integration test for Nolan's pure Gorilla Tag VR rules:
-   * (a) Left Thumbstick produces strictly 0 XZ movement in VR,
-   * (b) Standing waist-height posture puts relaxed palms on floor `y = 0`,
-   * (c) One 32cm backward+downward palm stroke propels the player forward 1:1 & launches smoothly!
-   */
+  /** Verifies pure Gorilla-Tag arms-only movement & single backward arm stroke launch */
   public simulateGorillaArmStroke(colliders?: ColliderBox[]): GorillaArmStrokeResult {
     const standingReach = this.simulateVRStandingPalmReach(1.35, 0.68);
     const testFloor: ColliderBox[] =
@@ -551,28 +708,29 @@ export class LocomotionVR {
             }
           ];
 
-    // Step 1: Verify VR Left Thumbstick movement is strictly 0 (arms-only!)
     const vrThumbstickWalkDelta = 0;
-
-    // Step 2: Simulate 6 frames of a realistic 32cm Gorilla-Tag palm stroke along ground (+Z hand push -> -Z player forward!)
     const dt = 1 / 60;
     const simPos = new THREE.Vector3(0, 0, 0);
-    const startZ = simPos.z;
-    const history: THREE.Vector3[] = [];
     const drop = standingReach.rigPostureDrop;
     const head = new THREE.Vector3(0, 1.35, 0);
+    const swingBuf: THREE.Vector3[] = [];
 
+    let prevLocal: THREE.Vector3 | null = null;
     let lastClamped: THREE.Vector3 | null = null;
     for (let f = 0; f < 6; f++) {
-      // Hand sweeps backward (+Z in player local space) & slightly downward on virtual floor
-      const handRaw = new THREE.Vector3(0.28, 0.65 - f * 0.012, -0.32 + f * 0.064);
+      const handRaw = new THREE.Vector3(0.28, 0.65 - f * 0.012, -0.32 + f * 0.055);
       const vLocal = this.computeVirtualVRPalmLocal(handRaw, head, new THREE.Vector3(), 1.35);
+      if (prevLocal) {
+        const pushVel = prevLocal.clone().sub(vLocal).divideScalar(dt);
+        swingBuf.push(pushVel);
+      }
+      prevLocal = vLocal.clone();
+
       const desiredWorld = new THREE.Vector3(
         simPos.x + vLocal.x,
         simPos.y + (vLocal.y - drop),
         simPos.z + vLocal.z
       );
-
       const contact = this.checkSphereColliders(desiredWorld, PALM_RADIUS, testFloor);
       if (contact.hit) {
         const clamped = contact.point.clone().addScaledVector(contact.normal, PALM_RADIUS);
@@ -580,32 +738,16 @@ export class LocomotionVR {
           lastClamped = clamped;
         } else {
           const pull = lastClamped.clone().sub(desiredWorld);
+          if (pull.y < 0) pull.y = 0;
           if (pull.length() > MAX_PULL_PER_FRAME) pull.setLength(MAX_PULL_PER_FRAME);
           simPos.add(pull);
-          history.push(pull.clone().divideScalar(dt));
-          // Re-evaluate clamped palm at updated rig position
-          const nextDesired = new THREE.Vector3(
-            simPos.x + vLocal.x,
-            simPos.y + (vLocal.y - drop),
-            simPos.z + vLocal.z
-          );
-          const nextC = this.checkSphereColliders(nextDesired, PALM_RADIUS, testFloor);
-          lastClamped = nextC.hit
-            ? nextC.point.clone().addScaledVector(nextC.normal, PALM_RADIUS)
-            : clamped;
         }
       }
     }
 
-    const avgVel = new THREE.Vector3();
-    for (const v of history) avgVel.add(v);
-    if (history.length > 0) avgVel.divideScalar(history.length);
-    const launchVel = avgVel.multiplyScalar(GORILLA_LAUNCH_BOOST);
-    const horizSpeed = Math.hypot(launchVel.x, launchVel.z);
-    launchVel.y = Math.max(launchVel.y, horizSpeed * 0.28);
-    if (launchVel.length() > MAX_LAUNCH_SPEED) launchVel.setLength(MAX_LAUNCH_SPEED);
-
-    const forwardDisplacement = Number((startZ - simPos.z).toFixed(3));
+    const peakPush = this.getPeakVector(swingBuf, new THREE.Vector3());
+    const launchVel = this.computeGorillaPushLaunch(peakPush, new THREE.Vector3());
+    const forwardDisplacement = Number((-simPos.z).toFixed(3));
     return {
       vrThumbstickWalkDelta,
       standingReach,
@@ -616,7 +758,136 @@ export class LocomotionVR {
         vrThumbstickWalkDelta === 0 &&
         standingReach.reachesFloor &&
         forwardDisplacement > 0.2 &&
-        launchVel.length() > 2.5
+        launchVel.length() > 7.0
+    };
+  }
+
+  /**
+   * V7 Verification Helper: compares a Light push (0.8 m/s) vs Hard push (3.2 m/s)
+   * using the exact Gorilla-Tag non-linear curve + 0.22s low-friction glide physics!
+   */
+  public simulatePushComparison(_colliders?: ColliderBox[]): PushComparisonResult {
+    const runTrial = (rawSpeed: number) => {
+      // Diagonal backward+downward arm swing -> forward (-Z) & slightly upward (+Y) body push
+      const pushDir = new THREE.Vector3(0, 0.28, -0.96).normalize();
+      const rawPush = pushDir.multiplyScalar(rawSpeed);
+      const launchVel = this.computeGorillaPushLaunch(rawPush, new THREE.Vector3());
+      const launchSpeed = launchVel.length();
+
+      // Simulate 0.6s of glide + ballistic arc using exact V7 glide-grace drag
+      const pos = new THREE.Vector3(0, 0, 0);
+      const vel = launchVel.clone();
+      let grace = rawSpeed >= 1.1 ? PUSH_GLIDE_GRACE_SEC : 0;
+      const dt = 1 / 60;
+      for (let i = 0; i < 36; i++) {
+        grace = Math.max(0, grace - dt);
+        vel.y += GRAVITY * dt;
+        const onGround = pos.y <= 0.001 && vel.y <= 0;
+        const drag = onGround && grace <= 0 ? 0.88 : 0.985;
+        vel.x *= Math.pow(drag, dt * 60);
+        vel.z *= Math.pow(drag, dt * 60);
+        pos.addScaledVector(vel, dt);
+        if (pos.y < 0) {
+          pos.y = 0;
+          vel.y = 0;
+        }
+      }
+      return {
+        launchSpeed: Number(launchSpeed.toFixed(2)),
+        distance: Number(Math.hypot(pos.x, pos.z).toFixed(2))
+      };
+    };
+
+    const light = runTrial(0.8);
+    const hard = runTrial(3.2);
+    const distanceRatio = Number((hard.distance / Math.max(0.01, light.distance)).toFixed(2));
+    return {
+      lightPushSpeed: 0.8,
+      lightLaunchSpeed: light.launchSpeed,
+      lightDistance: light.distance,
+      hardPushSpeed: 3.2,
+      hardLaunchSpeed: hard.launchSpeed,
+      hardDistance: hard.distance,
+      distanceRatio,
+      vrArmsOnly: true,
+      passed: light.launchSpeed < 2.5 && hard.launchSpeed >= 7.5 && distanceRatio >= 3.0
+    };
+  }
+
+  /**
+   * V7 Verification Helper: simulates middle-finger Grip (`buttons[1]`) wall grab, 1:1 pull-up,
+   * and 1.35x release fling!
+   */
+  public simulateWallGrabClimb(colliders?: ColliderBox[]): WallGrabClimbResult {
+    const testWall: ColliderBox[] =
+      colliders && colliders.length > 0
+        ? colliders
+        : [
+            {
+              min: new THREE.Vector3(-4, 0, -2.0),
+              max: new THREE.Vector3(4, 10, -0.5),
+              tag: 'climb'
+            }
+          ];
+
+    const dt = 1 / 60;
+    const simPos = new THREE.Vector3(0, 1.0, 0);
+    const startY = simPos.y;
+    const handStartLocal = new THREE.Vector3(0.28, 1.15, -0.35);
+    const desiredStartWorld = simPos.clone().add(handStartLocal);
+    const contact = this.checkSphereColliders(desiredStartWorld, GRAB_RADIUS, testWall);
+    const grabLocked = contact.hit;
+    const grabAnchor = contact.hit
+      ? contact.point.clone().addScaledVector(contact.normal, PALM_RADIUS * 0.6)
+      : desiredStartWorld.clone();
+
+    const pullHist: THREE.Vector3[] = [];
+    // Pull hand downward 0.45m over 5 frames while holding middle-finger Grip -> lifts body UP 1:1!
+    for (let f = 1; f <= 5; f++) {
+      const handNowLocal = handStartLocal.clone().add(new THREE.Vector3(0, -0.09 * f, 0));
+      const desiredNowWorld = simPos.clone().add(handNowLocal);
+      const pull = grabAnchor.clone().sub(desiredNowWorld);
+      if (pull.length() > MAX_PULL_PER_FRAME) pull.setLength(MAX_PULL_PER_FRAME);
+      simPos.add(pull);
+      pullHist.push(pull.clone().divideScalar(dt));
+    }
+
+    const peakPull = this.getPeakVector(pullHist, new THREE.Vector3());
+    const flingVel = peakPull.multiplyScalar(GRAB_FLING_BOOST);
+    if (flingVel.length() > MAX_GRAB_FLING_SPEED) flingVel.setLength(MAX_GRAB_FLING_SPEED);
+    const pullHeightGained = Number((simPos.y - startY).toFixed(3));
+
+    return {
+      grabLocked,
+      pullHeightGained,
+      flingSpeedY: Number(flingVel.y.toFixed(2)),
+      flingTotalSpeed: Number(flingVel.length().toFixed(2)),
+      passed: grabLocked && pullHeightGained >= 0.4 && flingVel.y >= 4.0
+    };
+  }
+
+  /** V7 Verification Helper: toggles Right Joystick Click Gun <-> Free Hand and confirms visibility */
+  public simulateHolsterToggle(): HolsterToggleResult {
+    const initial = this.weaponHolstered;
+    this.setWeaponHolstered(true, true);
+    const holsteredState = this.weaponHolstered;
+    const weaponVisibleAfterHolster = this.rightArmRig.weaponMount.visible;
+
+    this.setWeaponHolstered(false, true);
+    const restoredState = this.weaponHolstered;
+    const weaponVisibleAfterRestore = this.rightArmRig.weaponMount.visible;
+
+    this.setWeaponHolstered(initial, true);
+    return {
+      holsteredState,
+      weaponVisibleAfterHolster,
+      restoredState,
+      weaponVisibleAfterRestore,
+      passed:
+        holsteredState === true &&
+        weaponVisibleAfterHolster === false &&
+        restoredState === false &&
+        weaponVisibleAfterRestore === true
     };
   }
 
@@ -631,6 +902,7 @@ export class LocomotionVR {
     rigPostureDrop: number;
     vehicleMode: VehicleMode;
     vrArmsOnlyLocomotion: boolean;
+    weaponHolstered: boolean;
   } {
     return {
       isVR: this.isVR,
@@ -642,7 +914,8 @@ export class LocomotionVR {
       standingEyeHeight: this.standingEyeHeight,
       rigPostureDrop: this.rigPostureDrop,
       vehicleMode: this.vehicleMode,
-      vrArmsOnlyLocomotion: true
+      vrArmsOnlyLocomotion: true,
+      weaponHolstered: this.weaponHolstered
     };
   }
 
@@ -741,6 +1014,7 @@ export class LocomotionVR {
       if (code === 'KeyQ') this.pendingSmoke = true;
       if (code === 'KeyE') this.pendingInteract = true;
       if (code === 'KeyF') this.pendingPet = true;
+      if (code === 'KeyH') this.pendingHolsterToggle = true;
       if (code === 'Digit1') this.pendingWeaponSlot = 1;
       if (code === 'Digit2') this.pendingWeaponSlot = 2;
       if (code === 'Digit3') this.pendingWeaponSlot = 3;
@@ -803,19 +1077,16 @@ export class LocomotionVR {
     }
   }
 
-  /** Continuous FOV boost (e.g., plane afterburner boost on Desktop; safely ignored in VR) */
   public setFovBoost(extraDeg: number): void {
     this.fovBoostTarget = THREE.MathUtils.clamp(extraDeg, -8, 26);
   }
 
-  /** One-shot juicy FOV kick (e.g., Slap-Launch Cannon / bounce / dash!) */
   public triggerFovKick(extraDeg: number, duration = 0.45): void {
     this.fovKickExtra = THREE.MathUtils.clamp(extraDeg, 0, 26);
     this.fovKickDuration = Math.max(0.1, duration);
     this.fovKickTimer = this.fovKickDuration;
   }
 
-  /** Control VR Laser Sight visibility or color */
   public setLaserSightVisible(visible: boolean | null): void {
     this.laserSightOverride = visible;
   }
@@ -825,7 +1096,6 @@ export class LocomotionVR {
     this.vrLaserDotMat.color.setHex(hex);
   }
 
-  /** Real-time head & waving Monk Plush arm pose for the Safe Zone Mirror! */
   public getMirrorPose(): MirrorPose {
     let headYaw = 0;
     let headPitch = this.pitch;
@@ -892,7 +1162,7 @@ export class LocomotionVR {
     this.playerRig.position.copy(pos);
     this.velocity.set(0, 0, 0);
     this.grounded = false;
-    this.resetGorillaConstraints();
+    this.resetGorillaTrackers();
     if (yaw !== undefined) {
       this.yaw = yaw;
       this.playerRig.rotation.set(0, yaw, 0);
@@ -903,11 +1173,12 @@ export class LocomotionVR {
   public setVehicleMode(mode: VehicleMode, seatMatrix?: THREE.Matrix4 | null): void {
     this.vehicleMode = mode;
     this.velocity.set(0, 0, 0);
-    this.resetGorillaConstraints();
+    this.resetGorillaTrackers();
 
     if (mode === 'none') {
       this.setFovBoost(0);
       this.playerRig.rotation.set(0, this.yaw, 0);
+      this.rightArmRig.weaponMount.visible = !this.weaponHolstered;
       if (this.isVR) {
         this.vrOriginGroup.position.set(0, -this.rigPostureDrop, 0);
       } else {
@@ -917,7 +1188,7 @@ export class LocomotionVR {
       return;
     }
 
-    // In vehicles (Plane/Turret), sit comfortably at natural cockpit/gunner eye height
+    this.rightArmRig.weaponMount.visible = false;
     if (this.isVR) {
       this.vrOriginGroup.position.set(0, -Math.max(0, this.standingEyeHeight - 1.1), 0);
     }
@@ -957,7 +1228,6 @@ export class LocomotionVR {
     this.playerRig.updateMatrixWorld(true);
   }
 
-  /** Trigger haptic feedback on Meta Quest 3 Touch Plus controllers */
   public triggerHaptic(
     hand: 'left' | 'right' | 'both',
     intensity = 0.5,
@@ -1006,7 +1276,6 @@ export class LocomotionVR {
     this.throwAnimTimer = 0.3;
   }
 
-  /** World-space aim ray: comes straight from visible weaponMount & controller -Z in VR, or camera center on Desktop */
   public getAimRay(): AimRay {
     const origin = new THREE.Vector3();
     const direction = new THREE.Vector3(0, 0, -1);
@@ -1036,7 +1305,6 @@ export class LocomotionVR {
     return { origin, direction };
   }
 
-  /** Throw origin & velocity for cartoon grenades / smoke bombs */
   public getThrowOriginAndVelocity(hand: 'left' | 'right' = 'right'): {
     origin: THREE.Vector3;
     velocity: THREE.Vector3;
@@ -1087,12 +1355,13 @@ export class LocomotionVR {
     return this.playerRig.position.clone();
   }
 
-  /** Main per-frame update: reads VR/Desktop inputs, runs pure Gorilla-Tag VR or Desktop FPS physics */
+  /** Main per-frame update: reads VR/Desktop inputs, runs V7 Gorilla-Tag push/grab physics & animations */
   public update(dt: number, colliders: ColliderBox[]): InputState {
     const clampedDt = Math.min(Math.max(dt, 0.001), 0.05);
     this.animTime += clampedDt;
     this.bounceCooldown = Math.max(0, this.bounceCooldown - clampedDt);
     this.slapSoundCooldown = Math.max(0, this.slapSoundCooldown - clampedDt);
+    this.pushLaunchGraceTimer = Math.max(0, this.pushLaunchGraceTimer - clampedDt);
     this.dashTimer = Math.max(0, this.dashTimer - clampedDt);
     this.dashCooldown = Math.max(0, this.dashCooldown - clampedDt);
     this.recoilAmount = Math.max(0, this.recoilAmount - clampedDt * 0.9);
@@ -1107,7 +1376,6 @@ export class LocomotionVR {
       ) {
         this.syncActiveXRInputSources();
       }
-      // Calibrate standing eye height smoothly & apply Gorilla-Tag waist-to-ground posture drop
       const hmdY = this.camera.position.y;
       if (hmdY > 0.7 && hmdY < 2.1) {
         const clampedH = THREE.MathUtils.clamp(hmdY, 1.05, 1.85);
@@ -1145,12 +1413,13 @@ export class LocomotionVR {
     return this.inputState;
   }
 
-  /** Updates damped Desktop screen shake & smooth dynamic FOV kick (never mutates WebXR stereo projection!) */
   private updateCameraJuice(dt: number): void {
     const showLaser =
-      this.laserSightOverride !== null
-        ? this.laserSightOverride
-        : this.isVR && this.vehicleMode === 'none';
+      this.weaponHolstered || this.vehicleMode !== 'none'
+        ? false
+        : this.laserSightOverride !== null
+          ? this.laserSightOverride
+          : this.isVR;
     this.vrLaserGroup.visible = showLaser;
 
     if (this.isVR) return;
@@ -1200,13 +1469,20 @@ export class LocomotionVR {
     this.pendingLookX = 0;
     this.pendingLookY = 0;
 
+    let holsterToggled = false;
+
     if (this.isVR) {
       this.pollVRHand(this.leftXRSource, this.leftControllerGroup, inp.leftHand, dt);
       this.pollVRHand(this.rightXRSource, this.rightControllerGroup, inp.rightHand, dt);
 
+      // Right Thumbstick Click (`buttons[3]`) toggles Gun <-> Free Hand!
+      if (this.vehicleMode === 'none' && inp.rightHand.thumbstickClickJustPressed) {
+        this.toggleWeaponHolster();
+        holsterToggled = true;
+      }
+
       // PURE GORILLA TAG ARMS-ONLY RULE:
       // On foot in VR, Left Thumbstick walking & A/X jump are strictly DISABLED!
-      // (Sticks only forward to vehicles when seated inside a Plane or Turret.)
       if (this.vehicleMode === 'none') {
         inp.moveX = 0;
         inp.moveZ = 0;
@@ -1221,20 +1497,21 @@ export class LocomotionVR {
         inp.dash = this.vehicleMode === 'plane' ? inp.leftHand.triggerPressed : false;
       }
 
-      // Either hand's Trigger fires cleanly!
+      // Trigger fires unless weapon is holstered (hands-free mode!)
+      const canFire = !this.weaponHolstered || this.vehicleMode !== 'none';
       inp.fireHeld =
-        inp.rightHand.triggerPressed ||
-        (this.vehicleMode !== 'plane' && inp.leftHand.triggerPressed);
+        canFire &&
+        (inp.rightHand.triggerPressed ||
+          (this.vehicleMode !== 'plane' && inp.leftHand.triggerPressed));
       inp.fireJustPressed =
-        inp.rightHand.triggerJustPressed ||
-        (this.vehicleMode !== 'plane' && inp.leftHand.triggerJustPressed);
+        canFire &&
+        (inp.rightHand.triggerJustPressed ||
+          (this.vehicleMode !== 'plane' && inp.leftHand.triggerJustPressed));
 
-      // Right B / A = Grenade, Left Y / X = Smoke Bomb
       inp.grenadeJustPressed =
         inp.rightHand.buttonBJustPressed || inp.rightHand.buttonAJustPressed;
       inp.smokeJustPressed = inp.leftHand.buttonBJustPressed || inp.leftHand.buttonAJustPressed;
 
-      // Either hand's Grip / Squeeze interacts, pets Scout, or boards/exits vehicles!
       inp.interactHeld = inp.rightHand.gripPressed || inp.leftHand.gripPressed;
       inp.interactJustPressed = inp.rightHand.gripJustPressed || inp.leftHand.gripJustPressed;
       inp.petPressed = inp.interactJustPressed;
@@ -1245,6 +1522,11 @@ export class LocomotionVR {
       inp.pitchInput = inp.rightHand.thumbstickY;
       inp.yawInput = inp.rightHand.thumbstickX || inp.leftHand.thumbstickX;
     } else {
+      if (this.vehicleMode === 'none' && this.pendingHolsterToggle) {
+        this.toggleWeaponHolster();
+        holsterToggled = true;
+      }
+
       const forward =
         (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
         (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
@@ -1258,8 +1540,9 @@ export class LocomotionVR {
       inp.jumpJustPressed = this.pendingJump;
       inp.dash = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
 
-      inp.fireHeld = this.mouseDownLeft;
-      inp.fireJustPressed = this.pendingMouseFire;
+      const canFire = !this.weaponHolstered || this.vehicleMode !== 'none';
+      inp.fireHeld = canFire && this.mouseDownLeft;
+      inp.fireJustPressed = canFire && this.pendingMouseFire;
       inp.grenadeJustPressed = this.pendingGrenade;
       inp.smokeJustPressed = this.pendingSmoke;
       inp.interactHeld = this.keys.has('KeyE');
@@ -1281,19 +1564,22 @@ export class LocomotionVR {
       inp.yawInput = strafe + THREE.MathUtils.clamp(inp.lookDeltaX * 0.03, -1, 1);
     }
 
+    inp.weaponHolstered = this.weaponHolstered;
+    inp.holsterJustToggled = holsterToggled;
+
     this.pendingMouseFire = false;
     this.pendingGrenade = false;
     this.pendingSmoke = false;
     this.pendingInteract = false;
     this.pendingPet = false;
     this.pendingJump = false;
+    this.pendingHolsterToggle = false;
     this.pendingWeaponSlot = null;
   }
 
   /**
-   * Bulletproof Meta Quest 3 Touch Plus input reader:
-   * Live `source.gamepad.buttons` is ALWAYS authoritative when present so a dropped WebXR
-   * `selectend`/`squeezeend` event can NEVER freeze shooting or gripping mid-game!
+   * Bulletproof Meta Quest 3 Touch Plus input reader (reads buttons[0] Trigger, buttons[1] Grip,
+   * buttons[3] Thumbstick Click, buttons[4] A/X, buttons[5] B/Y, axes[2]/axes[3] Thumbstick).
    */
   private pollVRHand(
     source: XRInputSource | null,
@@ -1303,6 +1589,7 @@ export class LocomotionVR {
   ): void {
     const prevTrig = out.triggerPressed;
     const prevGrip = out.gripPressed;
+    const prevStickClick = Boolean(out.thumbstickClick);
     const prevA = out.buttonA;
     const prevB = out.buttonB;
 
@@ -1314,6 +1601,9 @@ export class LocomotionVR {
       out.grip = 0;
       out.gripPressed = false;
       out.gripJustPressed = false;
+      out.gripJustReleased = false;
+      out.thumbstickClick = false;
+      out.thumbstickClickJustPressed = false;
       out.buttonA = false;
       out.buttonAJustPressed = false;
       out.buttonB = false;
@@ -1348,14 +1638,16 @@ export class LocomotionVR {
     let trigDown = false;
     let gripVal = 0;
     let gripDown = false;
+    let stickClick = false;
     let btnA = false;
     let btnB = false;
     let stickX = 0;
     let stickY = 0;
 
     if (gp && gp.buttons.length > 0) {
-      const b0 = gp.buttons[0]; // Trigger
-      const b1 = gp.buttons.length > 1 ? gp.buttons[1] : undefined; // Squeeze / Grip
+      const b0 = gp.buttons[0]; // Index Trigger
+      const b1 = gp.buttons.length > 1 ? gp.buttons[1] : undefined; // Middle-Finger Grip / Squeeze
+      const b3 = gp.buttons.length > 3 ? gp.buttons[3] : undefined; // Thumbstick Click!
       const b4 = gp.buttons.length > 4 ? gp.buttons[4] : undefined; // A (right) / X (left)
       const b5 = gp.buttons.length > 5 ? gp.buttons[5] : undefined; // B (right) / Y (left)
 
@@ -1371,6 +1663,7 @@ export class LocomotionVR {
         evState.squeezeHeld = false;
       }
 
+      if (b3) stickClick = Boolean(b3.pressed || b3.value > 0.5);
       if (b4) btnA = Boolean(b4.pressed || b4.value > 0.5);
       if (b5) btnB = Boolean(b5.pressed || b5.value > 0.5);
 
@@ -1399,6 +1692,10 @@ export class LocomotionVR {
     out.grip = gripVal;
     out.gripPressed = gripDown;
     out.gripJustPressed = (gripDown && !prevGrip) || Boolean(evState?.squeezeJustPressed);
+    out.gripJustReleased = !gripDown && prevGrip;
+
+    out.thumbstickClick = stickClick;
+    out.thumbstickClickJustPressed = stickClick && !prevStickClick;
 
     out.buttonA = btnA;
     out.buttonAJustPressed = btnA && !prevA;
@@ -1416,10 +1713,10 @@ export class LocomotionVR {
   }
 
   /**
-   * TRUE 1:1 GORILLA TAG ARMS-ONLY VR LOCOMOTION!
-   * - ZERO Left Thumbstick walking, ZERO A/X jump — ONLY your arms move you!
-   * - Right Thumbstick 35° snap turn pivoting around live HMD XZ.
-   * - 1:1 surface-clamped hand constraint displacement + 6-frame rolling velocity launch buffer!
+   * V7 TRUE GORILLA TAG ARMS-ONLY LOCOMOTION + BOTH-HAND MIDDLE-FINGER GRIP CLIMBING!
+   * - ZERO Left Thumbstick walking, ZERO A/X jump — ONLY arms move you + 35° Right-Stick snap-turn!
+   * - Non-linear Light vs Hard push curve from 4-frame PEAK local arm swing velocity + 0.22s glide window!
+   * - Middle-finger Grip (`buttons[1]`) locks onto ANY wall/cliff/pillar within 0.28m for 1:1 climbing + 1.35x fling!
    */
   private updateVRLocomotion(dt: number, colliders: ColliderBox[]): void {
     const inp = this.inputState;
@@ -1442,9 +1739,10 @@ export class LocomotionVR {
       this.playerRig.position.z += headBefore.z - headAfter.z;
       this.playerRig.updateMatrixWorld(true);
 
-      // Re-anchor palm constraints cleanly after snap-turn
-      this.leftConstraint.hasClamped = false;
-      this.rightConstraint.hasClamped = false;
+      this.leftTracker.hasClamped = false;
+      this.rightTracker.hasClamped = false;
+      this.leftTracker.hasPrevLocal = false;
+      this.rightTracker.hasPrevLocal = false;
       this.snapTurnReady = false;
     } else if (Math.abs(turnX) < 0.25) {
       this.snapTurnReady = true;
@@ -1452,33 +1750,103 @@ export class LocomotionVR {
 
     this.playerRig.updateMatrixWorld(true);
 
-    // 2. True Gorilla-Tag per-hand surface-constraint displacement loop
-    let touchingCount = 0;
-    let anyReleased = false;
-    const totalPull = this._v6.set(0, 0, 0);
+    // 2. Evaluate BOTH hands (Middle-finger Grip surface grabbing + Gorilla-Tag push power!)
+    let grabCount = 0;
+    let touchCount = 0;
+    const totalGrabPull = new THREE.Vector3();
+    const totalPushPull = new THREE.Vector3();
+    const bestLaunchVel = new THREE.Vector3();
+    let bestLaunchSpeedSq = 0;
+    let anyHardLaunch = false;
+    let bestFlingVel = new THREE.Vector3();
+    let hasGrabFling = false;
 
     const evaluateHand = (
       side: 'left' | 'right',
       ctrl: THREE.XRTargetRaySpace | null,
+      handInput: VRHandState,
       virtualLocalOut: THREE.Vector3,
-      constraint: GorillaHandConstraint,
+      tracker: GorillaHandTracker,
       palmWorldOut: THREE.Vector3
     ) => {
-      if (!ctrl) {
-        if (constraint.wasTouching) anyReleased = true;
-        constraint.wasTouching = false;
-        constraint.hasClamped = false;
-        constraint.visualClampedWorld = null;
+      if (!ctrl || !handInput.connected) {
+        this.resetHandTracker(tracker);
         return;
       }
 
+      // Compute virtual palm in vrOriginGroup-local space & world space
       this.computeVirtualVRPalmLocal(ctrl.position, headLocal, virtualLocalOut);
       palmWorldOut.copy(virtualLocalOut).applyMatrix4(this.vrOriginGroup.matrixWorld);
 
+      // Compute TRUE local arm swing velocity -> world swing velocity -> opposite body push velocity!
+      if (tracker.hasPrevLocal) {
+        const localDelta = this._v1.copy(virtualLocalOut).sub(tracker.prevVirtualLocal);
+        const worldSwingVel = localDelta.applyQuaternion(this.playerRig.quaternion).divideScalar(dt);
+        tracker.worldVel.copy(worldSwingVel);
+        // Body push velocity is opposite to hand swing velocity!
+        tracker.peakPushHistory[tracker.peakHistoryIdx].copy(worldSwingVel).multiplyScalar(-1);
+        tracker.peakHistoryIdx = (tracker.peakHistoryIdx + 1) % PEAK_VEL_HISTORY;
+      } else {
+        tracker.worldVel.set(0, 0, 0);
+        tracker.hasPrevLocal = true;
+      }
+      tracker.prevVirtualLocal.copy(virtualLocalOut);
+
+      // === A. MIDDLE-FINGER GRIP (`buttons[1]`) PHYSICAL SURFACE GRABBING & CLIMBING ===
+      if (handInput.gripPressed && !tracker.holdingExternal) {
+        if (!tracker.holdingSurface) {
+          // Check generous GRAB_RADIUS = 0.28m against ANY solid collider
+          const grabContact = this.checkSphereColliders(palmWorldOut, GRAB_RADIUS, colliders);
+          if (grabContact.hit && grabContact.box && grabContact.box.tag !== 'bounce') {
+            tracker.holdingSurface = true;
+            tracker.grabAnchorWorld
+              .copy(grabContact.point)
+              .addScaledVector(grabContact.normal, PALM_RADIUS * 0.55);
+            for (let i = 0; i < PEAK_VEL_HISTORY; i++) {
+              tracker.grabPullHistory[i].set(0, 0, 0);
+            }
+            this.sound.playGrabClack();
+            this.triggerHaptic(side, 0.78, 55);
+          }
+        }
+
+        if (tracker.holdingSurface) {
+          const grabPull = this._v2.copy(tracker.grabAnchorWorld).sub(palmWorldOut);
+          const pullLen = grabPull.length();
+          if (pullLen > MAX_PULL_PER_FRAME) {
+            grabPull.multiplyScalar(MAX_PULL_PER_FRAME / pullLen);
+          }
+          totalGrabPull.add(grabPull);
+          tracker.grabPullHistory[tracker.grabHistoryIdx].copy(grabPull).divideScalar(dt);
+          tracker.grabHistoryIdx = (tracker.grabHistoryIdx + 1) % PEAK_VEL_HISTORY;
+          if (!tracker.visualClampedWorld) tracker.visualClampedWorld = new THREE.Vector3();
+          tracker.visualClampedWorld.copy(tracker.grabAnchorWorld);
+          tracker.wasTouching = false;
+          tracker.hasClamped = false;
+          grabCount++;
+          return;
+        }
+      } else if (tracker.holdingSurface) {
+        // Released middle-finger Grip while holding a wall/ledge -> FLING with 1.35x peak pull boost!
+        const peakPull = this.getPeakVector(tracker.grabPullHistory, this._v1);
+        const peakSwing = this.getPeakVector(tracker.peakPushHistory, this._v2);
+        const flingSource = peakPull.lengthSq() >= peakSwing.lengthSq() ? peakPull : peakSwing;
+        const fling = flingSource.clone().multiplyScalar(GRAB_FLING_BOOST);
+        if (fling.length() > MAX_GRAB_FLING_SPEED) {
+          fling.setLength(MAX_GRAB_FLING_SPEED);
+        }
+        if (fling.lengthSq() > bestFlingVel.lengthSq()) {
+          bestFlingVel.copy(fling);
+          hasGrabFling = true;
+        }
+        tracker.holdingSurface = false;
+        tracker.visualClampedWorld = null;
+      }
+
+      // === B. GORILLA-TAG OPEN-PALM PUSH / SLAP LOCOMOTION ===
       const contact = this.checkSphereColliders(palmWorldOut, PALM_RADIUS, colliders);
 
       if (contact.hit && contact.box) {
-        // Bounce mushroom launches sky-high!
         if (contact.box.tag === 'bounce' && this.bounceCooldown <= 0) {
           const power = contact.box.bouncePower ?? 18;
           this.velocity.y = Math.max(this.velocity.y, power);
@@ -1486,31 +1854,36 @@ export class LocomotionVR {
           this.bounceCooldown = 0.35;
           this.sound.playBouncePad();
           this.triggerHaptic('both', 1.0, 115);
-          constraint.wasTouching = false;
-          constraint.hasClamped = false;
-          constraint.visualClampedWorld = null;
+          tracker.wasTouching = false;
+          tracker.hasClamped = false;
+          tracker.visualClampedWorld = null;
           return;
         }
 
-        // Clamped palm point sitting cleanly on top of the surface
         const clampedNow = this._v1
           .copy(contact.point)
           .addScaledVector(contact.normal, PALM_RADIUS);
 
-        if (!constraint.wasTouching || !constraint.hasClamped) {
-          // Fresh surface plant! Pin palm right here on the surface
-          constraint.lastClampedWorld.copy(clampedNow);
-          constraint.hasClamped = true;
-          constraint.wasTouching = true;
+        // Peak swing velocity over last 4 frames (never diluted!)
+        const peakPush = this.getPeakVector(tracker.peakPushHistory, this._v2);
+        const rawPushSpeed = peakPush.length();
+
+        if (!tracker.wasTouching || !tracker.hasClamped) {
+          tracker.lastClampedWorld.copy(clampedNow);
+          tracker.hasClamped = true;
+          tracker.wasTouching = true;
+
+          // Proportional slap haptic & sound scaled to swing speed!
+          const hapticPower = THREE.MathUtils.clamp(0.15 + (rawPushSpeed / 3.5) * 0.7, 0.15, 0.85);
+          const slapVol = THREE.MathUtils.clamp(0.3 + (rawPushSpeed / 3.5) * 0.9, 0.3, 1.2);
           if (this.slapSoundCooldown <= 0) {
-            this.sound.playPalmSlap(0.82);
-            this.slapSoundCooldown = 0.08;
+            this.sound.playPalmSlap(slapVol);
+            this.slapSoundCooldown = 0.075;
           }
-          this.triggerHaptic(side, 0.72, 46);
+          this.triggerHaptic(side, hapticPower, 44);
         } else {
-          // Exact 1:1 opposite displacement: moving your hand pulls your body cleanly!
-          const pull = this._v2.copy(constraint.lastClampedWorld).sub(palmWorldOut);
-          // On flat floors, lifting your palm upward releases cleanly (no sticky floor suction!)
+          // 1:1 surface constraint displacement while palm stays planted
+          const pull = this._v3.copy(tracker.lastClampedWorld).sub(palmWorldOut);
           if (contact.normal.y > 0.6 && pull.y < 0) {
             pull.y = 0;
           }
@@ -1518,98 +1891,105 @@ export class LocomotionVR {
           if (pullLen > MAX_PULL_PER_FRAME) {
             pull.multiplyScalar(MAX_PULL_PER_FRAME / pullLen);
           }
-          totalPull.add(pull);
+          totalPushPull.add(pull);
         }
 
-        if (!constraint.visualClampedWorld) {
-          constraint.visualClampedWorld = new THREE.Vector3();
+        // Compute non-linear Light-vs-Hard launch impulse IMMEDIATELY during push!
+        const candidateLaunch = this.computeGorillaPushLaunch(peakPush, this._v4);
+        const candSq = candidateLaunch.lengthSq();
+        if (candSq > bestLaunchSpeedSq) {
+          bestLaunchSpeedSq = candSq;
+          bestLaunchVel.copy(candidateLaunch);
+          if (rawPushSpeed >= 1.1) anyHardLaunch = true;
         }
-        constraint.visualClampedWorld.copy(clampedNow);
-        touchingCount++;
+
+        if (!tracker.visualClampedWorld) tracker.visualClampedWorld = new THREE.Vector3();
+        tracker.visualClampedWorld.copy(clampedNow);
+        touchCount++;
       } else {
-        if (constraint.wasTouching) {
-          anyReleased = true;
+        if (tracker.wasTouching) {
+          // Liftoff frame -> apply strongest peak push from the 4-frame swing buffer!
+          const peakPush = this.getPeakVector(tracker.peakPushHistory, this._v2);
+          const rawPushSpeed = peakPush.length();
+          const candidateLaunch = this.computeGorillaPushLaunch(peakPush, this._v4);
+          const candSq = candidateLaunch.lengthSq();
+          if (candSq > bestLaunchSpeedSq) {
+            bestLaunchSpeedSq = candSq;
+            bestLaunchVel.copy(candidateLaunch);
+            if (rawPushSpeed >= 1.1) anyHardLaunch = true;
+          }
         }
-        constraint.wasTouching = false;
-        constraint.hasClamped = false;
-        constraint.visualClampedWorld = null;
+        tracker.wasTouching = false;
+        tracker.hasClamped = false;
+        tracker.visualClampedWorld = null;
       }
     };
 
     evaluateHand(
       'left',
       this.leftControllerGroup,
+      inp.leftHand,
       this.leftVirtualLocal,
-      this.leftConstraint,
+      this.leftTracker,
       this.leftPalmWorld
     );
     evaluateHand(
       'right',
       this.rightControllerGroup,
+      inp.rightHand,
       this.rightVirtualLocal,
-      this.rightConstraint,
+      this.rightTracker,
       this.rightPalmWorld
     );
 
-    // 3. Apply direct 1:1 hand displacement + record into 6-frame rolling velocity history buffer
-    const frameDispVel = this._v3.set(0, 0, 0);
-    if (touchingCount > 0) {
-      totalPull.divideScalar(touchingCount);
-      this.playerRig.position.add(totalPull);
-      frameDispVel.copy(totalPull).divideScalar(dt);
-
-      // Cancel downward gravity snagging while gripping/pushing any surface!
-      this.velocity.multiplyScalar(0.65);
-      if (this.velocity.y < 0) this.velocity.y = 0;
-    }
-
-    this.velHistory[this.velHistoryIdx].copy(frameDispVel);
-    this.velHistoryIdx = (this.velHistoryIdx + 1) % VEL_HISTORY_SIZE;
-
-    // 4. Compute 6-frame rolling average & peak launch velocity for joyful Gorilla-Tag bounding!
-    const avgVel = this._v1.set(0, 0, 0);
-    const peakVel = this._v2.set(0, 0, 0);
-    let peakSq = 0;
-    for (let i = 0; i < VEL_HISTORY_SIZE; i++) {
-      const v = this.velHistory[i];
-      avgVel.add(v);
-      const sq = v.lengthSq();
-      if (sq > peakSq) {
-        peakSq = sq;
-        peakVel.copy(v);
+    // 3. Apply Physical Wall Grab / Climbing OR Gorilla-Tag Push Launch + Low-Friction Glide!
+    if (grabCount > 0) {
+      // Holding a wall/cliff with middle-finger Grip -> pure 1:1 pull & zero gravity!
+      totalGrabPull.divideScalar(grabCount);
+      this.playerRig.position.add(totalGrabPull);
+      this.velocity.set(0, 0, 0);
+      this.grounded = false;
+    } else {
+      if (hasGrabFling && bestFlingVel.lengthSq() > 0.8) {
+        this.velocity.copy(bestFlingVel);
+        this.pushLaunchGraceTimer = PUSH_GLIDE_GRACE_SEC + 0.04;
+        if (this.velocity.y > 0.5) this.grounded = false;
       }
-    }
-    avgVel.divideScalar(VEL_HISTORY_SIZE);
-    // Blend 60% rolling average + 40% peak stroke speed for snappy, responsive liftoff!
-    const launchVel = avgVel
-      .multiplyScalar(0.6)
-      .addScaledVector(peakVel, 0.4)
-      .multiplyScalar(GORILLA_LAUNCH_BOOST);
-    const launchHoriz = Math.hypot(launchVel.x, launchVel.z);
 
-    if (
-      (anyReleased || (touchingCount > 0 && frameDispVel.lengthSq() > this.velocity.lengthSq() + 4)) &&
-      launchVel.lengthSq() > 1.2
-    ) {
-      // Crisp Gorilla-Tag upward vault lift when slapping off the ground or bounding forward!
-      if (launchHoriz > 1.5 && launchVel.y > -0.5) {
-        launchVel.y = Math.max(launchVel.y, Math.min(5.2, launchHoriz * 0.28));
+      if (touchCount > 0) {
+        totalPushPull.divideScalar(touchCount);
+        this.playerRig.position.add(totalPushPull);
       }
-      if (launchVel.length() > MAX_LAUNCH_SPEED) {
-        launchVel.setLength(MAX_LAUNCH_SPEED);
-      }
-      if (anyReleased || launchVel.lengthSq() > this.velocity.lengthSq()) {
-        this.velocity.copy(launchVel);
-        if (this.velocity.y > 0.8) {
+
+      // Apply non-linear Gorilla-Tag push launch (taking max along push direction so hard pushes FLY!)
+      if (bestLaunchSpeedSq > 0.12) {
+        const launchSpeed = Math.sqrt(bestLaunchSpeedSq);
+        const launchDir = this._v1.copy(bestLaunchVel).divideScalar(launchSpeed);
+        const currentAlong = this.velocity.dot(launchDir);
+        if (launchSpeed > currentAlong) {
+          this.velocity.addScaledVector(launchDir, launchSpeed - currentAlong);
+        }
+        if (bestLaunchVel.y > this.velocity.y) {
+          this.velocity.y = bestLaunchVel.y;
+        }
+        if (anyHardLaunch) {
+          this.pushLaunchGraceTimer = PUSH_GLIDE_GRACE_SEC;
+        }
+        if (this.velocity.y > 0.7) {
           this.grounded = false;
         }
       }
-    }
 
-    // 5. Free-flight gravity & smooth air/ground drag (suspended while gripping surfaces!)
-    if (touchingCount === 0) {
-      this.velocity.y += GRAVITY * dt;
-      const drag = this.grounded ? 0.88 : 0.99;
+      // Gravity & post-push low-friction glide!
+      if (touchCount === 0 || this.pushLaunchGraceTimer > 0) {
+        this.velocity.y += GRAVITY * dt;
+      } else if (this.velocity.y < 0) {
+        this.velocity.y = 0;
+      }
+
+      // Do NOT kill hard push momentum with instant ground friction during the 0.22s glide window!
+      const drag =
+        this.grounded && this.pushLaunchGraceTimer <= 0 && touchCount === 0 ? 0.88 : 0.985;
       this.velocity.x *= Math.pow(drag, dt * 60);
       this.velocity.z *= Math.pow(drag, dt * 60);
       this.playerRig.position.addScaledVector(this.velocity, dt);
@@ -1617,30 +1997,30 @@ export class LocomotionVR {
 
     this.resolveBodyCollisions(colliders);
 
-    // Re-sync surface pin anchors AFTER body collision / step-up so walls & steps never rubber-band!
-    if (touchingCount > 0) {
+    // Re-sync surface push pin anchors AFTER body collision / step-up so walls & steps never rubber-band!
+    if (touchCount > 0 && grabCount === 0) {
       this.playerRig.updateMatrixWorld(true);
       const rePin = (
         ctrl: THREE.XRTargetRaySpace | null,
         vLocal: THREE.Vector3,
-        c: GorillaHandConstraint,
+        t: GorillaHandTracker,
         palmOut: THREE.Vector3
       ) => {
-        if (!ctrl || !c.wasTouching) return;
+        if (!ctrl || !t.wasTouching || t.holdingSurface) return;
         palmOut.copy(vLocal).applyMatrix4(this.vrOriginGroup.matrixWorld);
         const reContact = this.checkSphereColliders(palmOut, PALM_RADIUS * 1.15, colliders);
         if (reContact.hit) {
-          c.lastClampedWorld
+          t.lastClampedWorld
             .copy(reContact.point)
             .addScaledVector(reContact.normal, PALM_RADIUS);
-          if (c.visualClampedWorld) c.visualClampedWorld.copy(c.lastClampedWorld);
+          if (t.visualClampedWorld) t.visualClampedWorld.copy(t.lastClampedWorld);
         }
       };
-      rePin(this.leftControllerGroup, this.leftVirtualLocal, this.leftConstraint, this.leftPalmWorld);
+      rePin(this.leftControllerGroup, this.leftVirtualLocal, this.leftTracker, this.leftPalmWorld);
       rePin(
         this.rightControllerGroup,
         this.rightVirtualLocal,
-        this.rightConstraint,
+        this.rightTracker,
         this.rightPalmWorld
       );
     }
@@ -1801,7 +2181,6 @@ export class LocomotionVR {
           }
         }
 
-        // Smooth automatic 0.68m step-up over stairs, bridge lips, terrace ledges & rock seams!
         const stepHeight = box.max.y - this.playerRig.position.y;
         if (Math.abs(ny) < 0.45 && stepHeight > 0 && stepHeight <= STEP_UP_MAX) {
           this.playerRig.position.y = box.max.y;
@@ -1840,7 +2219,11 @@ export class LocomotionVR {
           this.playerRig.position.z >= box.min.z - BODY_RADIUS * 0.7 &&
           this.playerRig.position.z <= box.max.z + BODY_RADIUS * 0.7
         ) {
-          if (footY <= box.max.y + 0.04 && footY >= box.max.y - STEP_UP_MAX && this.velocity.y <= 0.5) {
+          if (
+            footY <= box.max.y + 0.04 &&
+            footY >= box.max.y - STEP_UP_MAX &&
+            this.velocity.y <= 0.5
+          ) {
             if (box.tag === 'bounce' && this.bounceCooldown <= 0) {
               const power = box.bouncePower ?? 18;
               this.velocity.y = power;
@@ -1912,12 +2295,6 @@ export class LocomotionVR {
     };
   }
 
-  /**
-   * Positions the cartoonish Monk Plush hands/arms:
-   * - In VR: renders ONLY clean Gorilla-Tag forearms + stitched paws anchored at the EXACT surface-clamped
-   *   world palm position used by physics (ZERO torso, ZERO collar/sash ring, ZERO floating shoulder spheres!).
-   * - On Desktop: full stylized first-person Monk Plush arms.
-   */
   private updatePlushArms(_dt: number): void {
     const headLocal = this._v1;
     if (this.isVR) {
@@ -1931,11 +2308,14 @@ export class LocomotionVR {
       this.leftArmRig.root.visible = hasLeft;
       this.rightArmRig.root.visible = hasRight;
 
+      // Visually curl Monk Plush fingers into a tight grabbing fist when holding middle-finger Grip!
+      setHandGrabPose(this.leftArmRig, this.inputState.leftHand.gripPressed);
+      setHandGrabPose(this.rightArmRig, this.inputState.rightHand.gripPressed);
+
       if (hasLeft && this.leftControllerGroup) {
         let localPos: THREE.Vector3;
-        if (this.vehicleMode === 'none' && this.leftConstraint.visualClampedWorld) {
-          // Pin visual palm cleanly right on the floor/wall surface!
-          localPos = this._v5.copy(this.leftConstraint.visualClampedWorld).applyMatrix4(this._mInv);
+        if (this.vehicleMode === 'none' && this.leftTracker.visualClampedWorld) {
+          localPos = this._v5.copy(this.leftTracker.visualClampedWorld).applyMatrix4(this._mInv);
         } else {
           localPos = this._v5.copy(
             this.vehicleMode === 'none'
@@ -1954,8 +2334,8 @@ export class LocomotionVR {
 
       if (hasRight && this.rightControllerGroup) {
         let localPos: THREE.Vector3;
-        if (this.vehicleMode === 'none' && this.rightConstraint.visualClampedWorld) {
-          localPos = this._v5.copy(this.rightConstraint.visualClampedWorld).applyMatrix4(this._mInv);
+        if (this.vehicleMode === 'none' && this.rightTracker.visualClampedWorld) {
+          localPos = this._v5.copy(this.rightTracker.visualClampedWorld).applyMatrix4(this._mInv);
         } else {
           localPos = this._v5.copy(
             this.vehicleMode === 'none'
@@ -1982,6 +2362,10 @@ export class LocomotionVR {
     this.leftArmRig.elbowJoint.visible = true;
     this.rightArmRig.upperSegment.visible = true;
     this.rightArmRig.elbowJoint.visible = true;
+
+    const desktopGrabbing = Boolean(this.inputState.interactHeld);
+    setHandGrabPose(this.leftArmRig, desktopGrabbing);
+    setHandGrabPose(this.rightArmRig, desktopGrabbing && this.weaponHolstered);
 
     const leftShoulder = new THREE.Vector3(headLocal.x - 0.28, headLocal.y - 0.24, headLocal.z + 0.04);
     const rightShoulder = new THREE.Vector3(headLocal.x + 0.28, headLocal.y - 0.24, headLocal.z + 0.04);
@@ -2043,10 +2427,6 @@ export class LocomotionVR {
     this.rightArmRig.handGroup.getWorldPosition(this.rightPalmWorld);
   }
 
-  /**
-   * VR-only clean forearm + stitched paw anchored strictly to the virtual Gorilla-Tag palm:
-   * hides upper arm & elbow sphere so ZERO stray spheres or tubes ever clip behind the HMD!
-   */
   private poseVRForearmOnly(
     arm: VRPlushArmRig,
     handPos: THREE.Vector3,

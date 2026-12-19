@@ -297,8 +297,8 @@ export class MainMenu {
           display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 18px;
           font-size: 0.78rem; color: #cbd5e1; font-weight: 700;
         ">
-          <span>🙌 <b>VR:</b> ARMS ONLY (Gorilla Tag!) • Right Stick Snap-Turn • Trigger Shoot • Grip/Slap Interact • B Grenade • Y Smoke</span>
-          <span>⌨️ <b>Desktop:</b> WASD + Space + Shift Slap-Dash • LMB Shoot • F Pet Scout • G/RMB Grenade • Q Smoke • E Interact</span>
+          <span>🙌 <b>VR:</b> Arms Only (Push Hard = Fly Far!) • Right Stick Click: Gun ↔ Hand • Both Middle-Finger Grips: Grab & Climb • Right Stick: Snap-Turn • Trigger: Shoot</span>
+          <span>⌨️ <b>Desktop:</b> WASD + Space + Shift Slap-Dash • H Gun ↔ Hand • LMB Shoot • F Pet Scout • G/RMB Grenade • Q Smoke • E Interact</span>
         </div>
       </div>
     `;

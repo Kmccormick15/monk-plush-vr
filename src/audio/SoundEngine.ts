@@ -898,4 +898,24 @@ export class SoundEngine {
     this.playTone('sine', 640, 460, 0.22, 0.18, 0);
     this.playTone('triangle', 580, 390, 0.26, 0.14, 0.14, 1400);
   }
+
+  /** Warm tactile middle-finger Grip grab-lock thump for climbing walls & grabbing toys */
+  public playGrabClack(): void {
+    const j = 0.94 + Math.random() * 0.12;
+    this.playTone('triangle', 235 * j, 118, 0.065, 0.26, 0, 1450);
+    this.playNoise(0.04, 'bandpass', 1100 * j, 480, 0.18, 0, 1.3);
+  }
+
+  /** Crisp holster toggle sound when clicking Right Joystick (Gun <-> Free Hand!) */
+  public playHolsterToggle(holstered: boolean): void {
+    if (holstered) {
+      // Smooth quick holster slide down + soft click
+      this.playTone('triangle', 640, 290, 0.08, 0.2, 0, 1800);
+      this.playNoise(0.055, 'bandpass', 1400, 650, 0.12, 0.01, 1.4);
+    } else {
+      // Crisp snappy gun-ready pop up!
+      this.playTone('triangle', 320, 740, 0.075, 0.22, 0, 2000);
+      this.playTone('sine', 880, 1080, 0.06, 0.15, 0.045);
+    }
+  }
 }

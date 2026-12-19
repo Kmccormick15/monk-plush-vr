@@ -61,8 +61,8 @@ export class VRHud {
     this.wristTex.colorSpace = THREE.SRGBColorSpace;
     this.wristTex.minFilter = THREE.LinearFilter;
 
-    // Compact, sleek diegetic wrist tablet (flush on left wrist, ZERO protruding rings!)
-    const bezelGeo = new THREE.BoxGeometry(0.138, 0.086, 0.01);
+    // Compact, sleek diegetic Monk Watch tablet (flush on left wrist, ZERO protruding rings!)
+    const bezelGeo = new THREE.BoxGeometry(0.142, 0.088, 0.011);
     const bezelMat = new THREE.MeshLambertMaterial({
       color: 0x1e293b,
       emissive: 0x0b2540
@@ -70,21 +70,29 @@ export class VRHud {
     const bezel = new THREE.Mesh(bezelGeo, bezelMat);
     this.wristGroup.add(bezel);
 
+    // Sleek cartoon watch crown dial on right side of bezel
+    const crownGeo = new THREE.CylinderGeometry(0.008, 0.008, 0.012, 10);
+    const crownMat = new THREE.MeshLambertMaterial({ color: 0xffca28 });
+    const crown = new THREE.Mesh(crownGeo, crownMat);
+    crown.rotation.z = Math.PI / 2;
+    crown.position.set(0.074, 0, 0);
+    this.wristGroup.add(crown);
+
     // Glowing trim frame
-    const rimGeo = new THREE.PlaneGeometry(0.132, 0.08);
+    const rimGeo = new THREE.PlaneGeometry(0.135, 0.082);
     const rimMat = new THREE.MeshBasicMaterial({ color: 0x00e5ff });
     const rim = new THREE.Mesh(rimGeo, rimMat);
-    rim.position.z = 0.0055;
+    rim.position.z = 0.006;
     this.wristGroup.add(rim);
 
     // Screen plane
-    const screenGeo = new THREE.PlaneGeometry(0.125, 0.074);
+    const screenGeo = new THREE.PlaneGeometry(0.128, 0.075);
     const screenMat = new THREE.MeshBasicMaterial({
       map: this.wristTex,
       transparent: false
     });
     const screen = new THREE.Mesh(screenGeo, screenMat);
-    screen.position.z = 0.0062;
+    screen.position.z = 0.0068;
     this.wristGroup.add(screen);
 
     // Angled comfortably toward eyes when you glance down at your left wrist
@@ -283,26 +291,35 @@ export class VRHud {
       ctx.fillText(`R ${snap.redScore} - ${snap.blueScore} B`, 132, 194);
     }
 
-    // Right tile: Single Clean Ammo + 3-Copy Stars
+    // Right tile: Single Clean Ammo OR Hands-Free climbing badge!
     drawRoundedRect(ctx, 266, 108, 228, 104, 18);
-    ctx.fillStyle = '#16243d';
+    ctx.fillStyle = snap.weaponHolstered ? '#10322a' : '#16243d';
     ctx.fill();
     ctx.lineWidth = 4;
-    ctx.strokeStyle = '#ffca28';
+    ctx.strokeStyle = snap.weaponHolstered ? '#00e676' : '#ffca28';
     ctx.stroke();
 
-    const cleanAmmo =
-      snap.activeWeapon === 'acorn_pistol'
-        ? '∞'
-        : String(Math.max(0, snap.shells + snap.ammoInMag));
-    ctx.font = '900 46px "Fredoka", system-ui, sans-serif';
-    ctx.fillStyle = '#ffeb3b';
-    ctx.fillText(`🔫 ${cleanAmmo}`, 380, 152, 210);
+    if (snap.weaponHolstered) {
+      ctx.font = '900 36px "Fredoka", system-ui, sans-serif';
+      ctx.fillStyle = '#69f0ae';
+      ctx.fillText('🖐️ HANDS', 380, 152, 210);
+      ctx.font = '900 20px "Fredoka", system-ui, sans-serif';
+      ctx.fillStyle = '#a7f3d0';
+      ctx.fillText('GRAB & CLIMB', 380, 193, 210);
+    } else {
+      const cleanAmmo =
+        snap.activeWeapon === 'acorn_pistol'
+          ? '∞'
+          : String(Math.max(0, snap.shells + snap.ammoInMag));
+      ctx.font = '900 46px "Fredoka", system-ui, sans-serif';
+      ctx.fillStyle = '#ffeb3b';
+      ctx.fillText(`🔫 ${cleanAmmo}`, 380, 152, 210);
 
-    if (snap.upgradedGunCopies > 0) {
-      ctx.font = '900 24px "Fredoka", system-ui, sans-serif';
-      ctx.fillStyle = snap.killsWithCurrentCopy > 0 ? '#69f0ae' : '#ffab40';
-      ctx.fillText('★'.repeat(snap.upgradedGunCopies), 380, 193);
+      if (snap.upgradedGunCopies > 0) {
+        ctx.font = '900 24px "Fredoka", system-ui, sans-serif';
+        ctx.fillStyle = snap.killsWithCurrentCopy > 0 ? '#69f0ae' : '#ffab40';
+        ctx.fillText('★'.repeat(snap.upgradedGunCopies), 380, 193);
+      }
     }
 
     // 3. GIANT SCOUT HP BAR (bottom)
@@ -349,7 +366,7 @@ export class VRHud {
       const buddyKey = snap.buddy
         ? `${Math.ceil(snap.buddy.hp)}:${snap.buddy.state}:${Math.ceil(snap.buddy.boostTimer)}`
         : '';
-      const key = `${Math.ceil(snap.hp)}|${snap.crystals}|${snap.level}|${snap.activeWeapon}|${snap.ammoInMag}|${snap.shells}|${snap.upgradedGunCopies}|${snap.killsWithCurrentCopy}|${snap.grenades}|${snap.smokeBombs}|${snap.redScore}|${snap.blueScore}|${snap.inSafeZone}|${snap.inPlane}|${snap.inTurret}|${Math.ceil(snap.bossHp)}|${snap.waveNumber}|${snap.kills}|${this.comboCount}|${buddyKey}`;
+      const key = `${Math.ceil(snap.hp)}|${snap.crystals}|${snap.level}|${snap.activeWeapon}|${snap.ammoInMag}|${snap.shells}|${snap.upgradedGunCopies}|${snap.killsWithCurrentCopy}|${snap.grenades}|${snap.smokeBombs}|${snap.redScore}|${snap.blueScore}|${snap.inSafeZone}|${snap.inPlane}|${snap.inTurret}|${Math.ceil(snap.bossHp)}|${snap.waveNumber}|${snap.kills}|${this.comboCount}|${buddyKey}|${snap.weaponHolstered ? 1 : 0}`;
       if (key !== this.lastWristKey && this.wristRedrawCooldown <= 0) {
         this.lastWristKey = key;
         this.wristRedrawCooldown = 0.08;
